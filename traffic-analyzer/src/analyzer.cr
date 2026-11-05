@@ -3,8 +3,26 @@ require "json"
 require "socket"
 require "crypto/bcrypt/password"
 require "random/secure"
+require "uri"
 
 # --- Models & Parsers ---
+
+struct ThreatEvaluation
+  include JSON::Serializable
+
+  property is_threat : Bool
+  property score : Int32
+  property tag : String?
+  property reason : String?
+
+  def initialize(
+    @is_threat : Bool = false,
+    @score : Int32 = 0,
+    @tag : String? = nil,
+    @reason : String? = nil
+  )
+  end
+end
 
 struct AccessEvent
   include JSON::Serializable
@@ -19,6 +37,9 @@ struct AccessEvent
   property referer : String
   property user_agent : String
   property is_bot : Bool
+  property threat_score : Int32
+  property threat_tag : String?
+  property threat_reason : String?
 
   def initialize(
     @ip : String,
@@ -29,7 +50,38 @@ struct AccessEvent
     @bytes : Int64,
     @referer : String,
     @user_agent : String,
-    @is_bot : Bool
+    @is_bot : Bool,
+    @threat_score : Int32 = 0,
+    @threat_tag : String? = nil,
+    @threat_reason : String? = nil
+  )
+  end
+end
+
+struct ThreatEvent
+  include JSON::Serializable
+
+  property type : String = "threat"
+  property ip : String
+  property time : String
+  property method : String
+  property path : String
+  property status : Int32
+  property score : Int32
+  property tag : String
+  property reason : String
+  property user_agent : String
+
+  def initialize(
+    @ip : String,
+    @time : String,
+    @method : String,
+    @path : String,
+    @status : Int32,
+    @score : Int32,
+    @tag : String,
+    @reason : String,
+    @user_agent : String
   )
   end
 end
@@ -54,13 +106,284 @@ struct ErrorEvent
   end
 end
 
-module LogParser
-  # Standard Nginx combined log:
-  # $remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent"
-  ACCESS_REGEX = /^(\S+) \S+ \S+ \[([^\]]+)\] "(?:([A-Z]+) (\S+)(?: [^"]*)?|([^"]*))" (\d+) (\d+) "(.*?)" "(.*?)"$/
+struct IpProfile
+  include JSON::Serializable
 
-  # Error log format:
-  # 2026/11/05 03:33:14 [error] 2970640#2970640: *326004 access forbidden by rule, client: 185.254.97.77, server: hooks.micutu.com, request: "GET / HTTP/1.1", host: "hooks.micutu.com"
+  property ip : String
+  property total_requests : Int32
+  property total_errors : Int32
+  property threat_count : Int32
+  property max_threat_score : Int32
+  property recent_paths : Array(String)
+  property user_agents : Array(String)
+  property first_seen : String
+  property last_seen : String
+  property threat_tags : Array(String)
+
+  def initialize(
+    @ip : String,
+    @total_requests : Int32,
+    @total_errors : Int32,
+    @threat_count : Int32,
+    @max_threat_score : Int32,
+    @recent_paths : Array(String),
+    @user_agents : Array(String),
+    @first_seen : String,
+    @last_seen : String,
+    @threat_tags : Array(String)
+  )
+  end
+end
+
+# --- Threat Engine (Mini-IDS / WAF in Crystal) ---
+
+module ThreatEngine
+  SQLI_REGEX = /(?:union\s+select|'\s*or\s+['"\d\w]+|\b(?:select|insert|update|delete|drop|alter)\b\s+.*\b(?:from|into|table|database)\b|information_schema|sleep\(\s*\d+\s*\)|benchmark\(\s*\d+\s*,|--\s*$|\/\*.*\*\/)/i
+  TRAVERSAL_REGEX = /(?:\.\.\/|\.\.\\|%2e%2e%2f|%2e%2e\/|\.\.%2f|\/etc\/(?:passwd|shadow|hosts)|(?:win|boot)\.ini|windows\/system32)/i
+  SENSITIVE_PROBE_REGEX = /(?:\/\.env(?:\.[\w.-]+)?|\/\.git\/|\/\.aws\/|wp-config\.php|wp-login\.php|xmlrpc\.php|phpmyadmin|id_rsa|\/actuator\/|\/telescope\/|\/solr\/|\/cgi-bin\/|\/\.well-known\/pki-validation|\.bak$|\.sql$|\.swp$)/i
+  COMMAND_INJECTION_REGEX = /(?:;\s*(?:cat|ls|id|whoami|curl|wget|bash|sh|nc|python|perl)\b|\|\s*(?:cat|id|whoami|bash|sh)\b|\$\((?:whoami|id|cat)\b|`\s*(?:whoami|id)\s*`)/i
+
+  def self.evaluate(path : String, user_agent : String, is_burst : Bool) : ThreatEvaluation
+    path_decoded = begin
+      URI.decode_www_form(path)
+    rescue
+      path
+    end
+    combined = "#{path} #{path_decoded}"
+
+    if COMMAND_INJECTION_REGEX.match(combined)
+      return ThreatEvaluation.new(true, 95, "Command Injection", "Shell command execution signature")
+    end
+
+    if SQLI_REGEX.match(combined)
+      return ThreatEvaluation.new(true, 85, "SQLi", "SQL Injection pattern in URL or query parameter")
+    end
+
+    if TRAVERSAL_REGEX.match(combined)
+      return ThreatEvaluation.new(true, 90, "Path Traversal", "Directory traversal / LFI file reading attempt")
+    end
+
+    if SENSITIVE_PROBE_REGEX.match(path)
+      return ThreatEvaluation.new(true, 60, "Sensitive Probe", "Targeting credentials, configs, or administrative panels")
+    end
+
+    if is_burst
+      return ThreatEvaluation.new(true, 70, "Velocity Burst", "Abnormal request rate spike (>25 requests in 5s)")
+    end
+
+    ua_lower = user_agent.downcase
+    if ua_lower.includes?("sqlmap") || ua_lower.includes?("nikto") || ua_lower.includes?("nmap") || ua_lower.includes?("masscan")
+      return ThreatEvaluation.new(true, 75, "Scanner Tool", "Known offensive security scanner in User-Agent")
+    end
+
+    ThreatEvaluation.new(false, 0, nil, nil)
+  end
+end
+
+# --- Velocity Tracker (DoS / Burst Detection) ---
+
+class VelocityTracker
+  BURST_THRESHOLD = 25
+  WINDOW = 5.seconds
+
+  def initialize
+    @ip_timestamps = Hash(String, Array(Time)).new
+    @mutex = Mutex.new
+  end
+
+  def record(ip : String) : Tuple(Bool, Int32)
+    now = Time.utc
+    @mutex.synchronize do
+      times = @ip_timestamps[ip]? || Array(Time).new
+      times.reject! { |t| (now - t) > WINDOW }
+      times << now
+      @ip_timestamps[ip] = times
+      is_burst = times.size >= BURST_THRESHOLD
+      {is_burst, times.size}
+    end
+  end
+
+  def prune
+    now = Time.utc
+    @mutex.synchronize do
+      @ip_timestamps.reject! do |_, times|
+        times.reject! { |t| (now - t) > WINDOW }
+        times.empty?
+      end
+    end
+  end
+end
+
+VELOCITY_TRACKER = VelocityTracker.new
+
+# --- DEFCON Threat Level Monitor ---
+
+class DefconMonitor
+  property current_level : Int32 = 5
+  property threat_count_last_min : Int32 = 0
+  property last_threat_time : Time? = nil
+
+  def initialize
+    @threat_timestamps = Array(Time).new
+    @mutex = Mutex.new
+  end
+
+  def record_threat(score : Int32) : Int32
+    now = Time.utc
+    @mutex.synchronize do
+      @threat_timestamps << now
+      @last_threat_time = now
+      recalculate(now, score)
+      @current_level
+    end
+  end
+
+  def tick : Int32
+    now = Time.utc
+    @mutex.synchronize do
+      recalculate(now, 0)
+      @current_level
+    end
+  end
+
+  private def recalculate(now : Time, recent_score : Int32)
+    @threat_timestamps.reject! { |t| (now - t) > 60.seconds }
+    @threat_count_last_min = @threat_timestamps.size
+
+    @current_level = if recent_score >= 90 || @threat_count_last_min >= 25
+      1
+    elsif recent_score >= 70 || @threat_count_last_min >= 10
+      2
+    elsif @threat_count_last_min >= 4
+      3
+    elsif @threat_count_last_min >= 1
+      4
+    else
+      5
+    end
+  end
+end
+
+DEFCON_MONITOR = DefconMonitor.new
+
+# --- In-Memory IP Profile Intelligence ---
+
+class IpProfileManager
+  class InternalData
+    property ip : String
+    property total_requests : Int32 = 0
+    property total_errors : Int32 = 0
+    property threat_count : Int32 = 0
+    property max_threat_score : Int32 = 0
+    property recent_paths : Array(String) = Array(String).new
+    property user_agents : Set(String) = Set(String).new
+    property threat_tags : Set(String) = Set(String).new
+    property first_seen : Time = Time.utc
+    property last_seen : Time = Time.utc
+
+    def initialize(@ip : String)
+    end
+  end
+
+  def initialize
+    @profiles = Hash(String, InternalData).new
+    @mutex = Mutex.new
+  end
+
+  def record(ip : String, path : String, status : Int32, user_agent : String, threat : ThreatEvaluation)
+    now = Time.utc
+    @mutex.synchronize do
+      data = @profiles[ip]? || begin
+        d = InternalData.new(ip)
+        d.first_seen = now
+        @profiles[ip] = d
+        d
+      end
+
+      data.total_requests += 1
+      data.last_seen = now
+      if status >= 400
+        data.total_errors += 1
+      end
+
+      if threat.is_threat
+        data.threat_count += 1
+        if threat.score > data.max_threat_score
+          data.max_threat_score = threat.score
+        end
+        if tag = threat.tag
+          data.threat_tags.add(tag)
+        end
+      end
+
+      data.user_agents.add(user_agent) unless user_agent.empty? || user_agent == "-"
+
+      data.recent_paths.unshift(path)
+      if data.recent_paths.size > 20
+        data.recent_paths.pop
+      end
+    end
+  end
+
+  def get_profile(ip : String) : IpProfile?
+    @mutex.synchronize do
+      if data = @profiles[ip]?
+        IpProfile.new(
+          ip: data.ip,
+          total_requests: data.total_requests,
+          total_errors: data.total_errors,
+          threat_count: data.threat_count,
+          max_threat_score: data.max_threat_score,
+          recent_paths: data.recent_paths.dup,
+          user_agents: data.user_agents.to_a,
+          first_seen: data.first_seen.to_s("%Y-%m-%d %H:%M:%S UTC"),
+          last_seen: data.last_seen.to_s("%Y-%m-%d %H:%M:%S UTC"),
+          threat_tags: data.threat_tags.to_a
+        )
+      else
+        nil
+      end
+    end
+  end
+
+  def all_attackers(limit = 50) : Array(IpProfile)
+    @mutex.synchronize do
+      @profiles.values
+        .select { |d| d.threat_count > 0 }
+        .sort_by { |d| -d.threat_count }
+        .first(limit)
+        .map do |d|
+          IpProfile.new(
+            ip: d.ip,
+            total_requests: d.total_requests,
+            total_errors: d.total_errors,
+            threat_count: d.threat_count,
+            max_threat_score: d.max_threat_score,
+            recent_paths: d.recent_paths.dup,
+            user_agents: d.user_agents.to_a,
+            first_seen: d.first_seen.to_s("%Y-%m-%d %H:%M:%S UTC"),
+            last_seen: d.last_seen.to_s("%Y-%m-%d %H:%M:%S UTC"),
+            threat_tags: d.threat_tags.to_a
+          )
+        end
+    end
+  end
+
+  def stats
+    @mutex.synchronize do
+      total_ips = @profiles.size
+      attacking_ips = @profiles.values.count { |d| d.threat_count > 0 }
+      {total_ips: total_ips, attacking_ips: attacking_ips}
+    end
+  end
+end
+
+IP_PROFILE_MANAGER = IpProfileManager.new
+
+# --- Log Parser Module ---
+
+module LogParser
+  ACCESS_REGEX = /^(\S+) \S+ \S+ \[([^\]]+)\] "(?:([A-Z]+) (\S+)(?: [^"]*)?|([^"]*))" (\d+) (\d+) "(.*?)" "(.*?)"$/
   ERROR_REGEX = /^(\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}) \[(\w+)\] (?:\d+#\d+: \*\d+ )?(.*)$/
   CLIENT_REGEX = /client:\s*([0-9a-fA-F:.]+)/
   SERVER_REGEX = /server:\s*([a-zA-Z0-9.-]+)/
@@ -83,6 +406,11 @@ module LogParser
       ua_lower = ua.downcase
       is_bot = BOT_PATTERNS.any? { |p| ua_lower.includes?(p) }
 
+      is_burst, _ = VELOCITY_TRACKER.record(m[1])
+      threat = ThreatEngine.evaluate(path, ua, is_burst)
+
+      IP_PROFILE_MANAGER.record(m[1], path, status, ua, threat)
+
       AccessEvent.new(
         ip: m[1],
         time: m[2],
@@ -92,7 +420,10 @@ module LogParser
         bytes: bytes,
         referer: referer,
         user_agent: ua,
-        is_bot: is_bot
+        is_bot: is_bot,
+        threat_score: threat.score,
+        threat_tag: threat.tag,
+        threat_reason: threat.reason
       )
     else
       nil
@@ -139,8 +470,9 @@ class RingBuffer(T)
   end
 end
 
-ACCESS_BUFFER = RingBuffer(AccessEvent).new(300)
-ERROR_BUFFER = RingBuffer(ErrorEvent).new(50)
+ACCESS_BUFFER = RingBuffer(AccessEvent).new(1000)
+THREAT_BUFFER = RingBuffer(ThreatEvent).new(200)
+ERROR_BUFFER = RingBuffer(ErrorEvent).new(100)
 
 # --- Rate Limiter for Login Protection ---
 
@@ -165,12 +497,10 @@ class RateLimiter
             remaining = (blocked - now).total_seconds.ceil.to_i
             return {true, remaining}
           else
-            # Lockout expired, reset counter
             @attempts[ip] = Attempt.new(count: 0, first_attempt: now, blocked_until: nil)
             return {false, 0}
           end
-        elsif now - att.first_attempt > WINDOW
-          # Window expired, reset
+        elsif (now - att.first_attempt) > WINDOW
           @attempts[ip] = Attempt.new(count: 0, first_attempt: now, blocked_until: nil)
           return {false, 0}
         end
@@ -183,7 +513,7 @@ class RateLimiter
     now = Time.utc
     @mutex.synchronize do
       att = @attempts[ip]?
-      if att.nil? || (now - att.first_attempt > WINDOW)
+      if att.nil? || ((now - att.first_attempt) > WINDOW)
         @attempts[ip] = Attempt.new(count: 1, first_attempt: now, blocked_until: nil)
       else
         new_count = att.count + 1
@@ -204,7 +534,7 @@ class RateLimiter
         if blocked = att.blocked_until
           now >= blocked
         else
-          now - att.first_attempt > WINDOW
+          (now - att.first_attempt) > WINDOW
         end
       end
     end
@@ -345,19 +675,82 @@ def client_ip(env : HTTP::Server::Context) : String
   "127.0.0.1"
 end
 
+# --- Concurrency Pipeline: CSP Channels in Crystal ---
+
+LOG_CHANNEL = Channel(Tuple(String, Bool)).new(2000)
+
+def start_worker_pool(num_workers = 3)
+  num_workers.times do |worker_id|
+    spawn do
+      loop do
+        begin
+          line, is_error = LOG_CHANNEL.receive
+          trimmed = line.strip
+          next if trimmed.empty?
+
+          if is_error
+            error_event = LogParser.parse_error(trimmed)
+            ERROR_BUFFER.push(error_event)
+            WS_HUB.broadcast(error_event.to_json)
+          else
+            if access_event = LogParser.parse_access(trimmed)
+              ACCESS_BUFFER.push(access_event)
+              WS_HUB.broadcast(access_event.to_json)
+
+              # If threat detected, register threat event and update DEFCON
+              if access_event.threat_score > 0
+                new_defcon = DEFCON_MONITOR.record_threat(access_event.threat_score)
+                threat_event = ThreatEvent.new(
+                  ip: access_event.ip,
+                  time: access_event.time,
+                  method: access_event.method,
+                  path: access_event.path,
+                  status: access_event.status,
+                  score: access_event.threat_score,
+                  tag: access_event.threat_tag || "Unknown Threat",
+                  reason: access_event.threat_reason || "Heuristic trigger",
+                  user_agent: access_event.user_agent
+                )
+                THREAT_BUFFER.push(threat_event)
+                WS_HUB.broadcast(threat_event.to_json)
+              end
+            end
+          end
+        rescue ex
+          app_log "Worker error: #{ex.message}"
+        end
+      end
+    end
+  end
+end
+
 # --- Pre-seed Buffers from Log Files ---
 
 def preseed_buffers
   access_path = "/var/log/nginx/access.log"
   if File.exists?(access_path)
     begin
-      lines = `tail -n 200 #{access_path}`.lines
+      lines = `tail -n 250 #{access_path}`.lines
       lines.each do |line|
         if event = LogParser.parse_access(line)
           ACCESS_BUFFER.push(event)
+          if event.threat_score > 0
+            DEFCON_MONITOR.record_threat(event.threat_score)
+            THREAT_BUFFER.push(ThreatEvent.new(
+              ip: event.ip,
+              time: event.time,
+              method: event.method,
+              path: event.path,
+              status: event.status,
+              score: event.threat_score,
+              tag: event.threat_tag || "Threat",
+              reason: event.threat_reason || "Pre-seeded",
+              user_agent: event.user_agent
+            ))
+          end
         end
       end
-      app_log "Pre-seeded #{ACCESS_BUFFER.size} access events."
+      app_log "Pre-seeded #{ACCESS_BUFFER.size} access events (#{THREAT_BUFFER.size} threats detected)."
     rescue ex
       app_log "Notice: Could not pre-seed access logs: #{ex.message}"
     end
@@ -366,7 +759,7 @@ def preseed_buffers
   error_path = "/var/log/nginx/error.log"
   if File.exists?(error_path)
     begin
-      lines = `tail -n 20 #{error_path}`.lines
+      lines = `tail -n 30 #{error_path}`.lines
       lines.each do |line|
         trimmed = line.strip
         next if trimmed.empty?
@@ -394,19 +787,7 @@ def tail_log(file_path : String, is_error : Bool)
       Process.run("tail", ["-F", "-n", "0", file_path]) do |proc|
         io = proc.output
         while line = io.gets
-          trimmed = line.strip
-          next if trimmed.empty?
-
-          if is_error
-            error_event = LogParser.parse_error(trimmed)
-            ERROR_BUFFER.push(error_event)
-            WS_HUB.broadcast(error_event.to_json)
-          else
-            if access_event = LogParser.parse_access(trimmed)
-              ACCESS_BUFFER.push(access_event)
-              WS_HUB.broadcast(access_event.to_json)
-            end
-          end
+          LOG_CHANNEL.send({line, is_error})
         end
       end
     rescue ex
@@ -420,12 +801,15 @@ end
 
 spawn do
   loop do
-    sleep 30.seconds
-    # Heartbeat to keep Cloudflare tunnels and browser sockets active
+    sleep 10.seconds
+    # Regular DEFCON tick & Heartbeat to keep Cloudflare tunnels and browser sockets active
+    current_defcon = DEFCON_MONITOR.tick
     payload = {
       type: "heartbeat",
       timestamp: Time.utc.to_unix,
-      viewers: WS_HUB.size
+      viewers: WS_HUB.size,
+      defcon: current_defcon,
+      threats_last_min: DEFCON_MONITOR.threat_count_last_min
     }.to_json
     WS_HUB.broadcast(payload)
   end
@@ -433,9 +817,10 @@ end
 
 spawn do
   loop do
-    sleep 15.minutes
+    sleep 10.minutes
     SESSION_MANAGER.prune_expired
     RATE_LIMITER.prune
+    VELOCITY_TRACKER.prune
   end
 end
 
@@ -445,7 +830,6 @@ Kemal.config.env = "production"
 Kemal.config.public_folder = "./public"
 Kemal.config.host_binding = "127.0.0.1"
 
-# Restrict allowed origins for WebSocket connections
 Kemal.config.websocket_allowed_origins = [
   "crystal.micutu.com",
   "https://crystal.micutu.com",
@@ -480,6 +864,8 @@ before_all do |env|
     unless authenticated
       if path == "/live"
         halt env, status_code: 403, response: "Forbidden"
+      elsif path.starts_with?("/api/")
+        halt env, status_code: 401, response: %{{"error":"Unauthorized"}}
       else
         env.redirect "/login"
         halt env, status_code: 302, response: ""
@@ -496,7 +882,9 @@ get "/health" do |env|
     status: "ok",
     service: "crystal-traffic-analyzer",
     active_viewers: WS_HUB.size,
-    buffered_events: ACCESS_BUFFER.size,
+    defcon: DEFCON_MONITOR.current_level,
+    buffered_access_events: ACCESS_BUFFER.size,
+    buffered_threat_events: THREAT_BUFFER.size,
     timestamp: Time.utc.to_unix
   }.to_json
 end
@@ -567,26 +955,82 @@ get "/logout" do |env|
   env.redirect "/login"
 end
 
-get "/api/status" do |env|
+# --- Deep Dive Intelligence APIs ---
+
+get "/api/ip/:ip" do |env|
+  env.response.content_type = "application/json"
+  target_ip = env.params.url["ip"]
+  if profile = IP_PROFILE_MANAGER.get_profile(target_ip)
+    profile.to_json
+  else
+    env.response.status_code = 404
+    {error: "IP not found in active telemetry buffer", ip: target_ip}.to_json
+  end
+end
+
+get "/api/threats" do |env|
   env.response.content_type = "application/json"
   {
-    status: "ok",
-    active_viewers: WS_HUB.size,
-    buffered_access_events: ACCESS_BUFFER.size,
-    buffered_error_events: ERROR_BUFFER.size,
-    timestamp: Time.utc.to_s
+    defcon: DEFCON_MONITOR.current_level,
+    threats_last_minute: DEFCON_MONITOR.threat_count_last_min,
+    threats: THREAT_BUFFER.all,
+    top_attackers: IP_PROFILE_MANAGER.all_attackers(20)
   }.to_json
+end
+
+get "/api/report" do |env|
+  env.response.content_type = "text/markdown; charset=utf-8"
+  now_str = Time.utc.to_s("%Y-%m-%d %H:%M:%S UTC")
+  stats = IP_PROFILE_MANAGER.stats
+  threats = THREAT_BUFFER.all
+  attackers = IP_PROFILE_MANAGER.all_attackers(10)
+
+  String.build do |io|
+    io.puts "# Crystal Traffic & Security Incident Report"
+    io.puts "**Generated at:** `#{now_str}`"
+    io.puts "**Host:** `crystal.micutu.com`"
+    io.puts "**Current DEFCON Level:** `DEFCON #{DEFCON_MONITOR.current_level}`"
+    io.puts ""
+    io.puts "## 1. Executive Summary"
+    io.puts "- **Total Processed Requests in Memory:** `#{ACCESS_BUFFER.size}`"
+    io.puts "- **Total Active Unique Client IPs:** `#{stats[:total_ips]}`"
+    io.puts "- **Identified Hostile / Suspicious IPs:** `#{stats[:attacking_ips]}`"
+    io.puts "- **Threats Detected:** `#{threats.size}`"
+    io.puts "- **Server Error Events:** `#{ERROR_BUFFER.size}`"
+    io.puts ""
+    io.puts "## 2. Top Offending Attackers"
+    io.puts "| IP Address | Threat Count | Max Score | Identified Tags | Last Active |"
+    io.puts "| :--- | :--- | :--- | :--- | :--- |"
+    if attackers.empty?
+      io.puts "| *No active threats logged* | - | - | - | - |"
+    else
+      attackers.each do |att|
+        tags = att.threat_tags.empty? ? "Generic Probe" : att.threat_tags.join(", ")
+        io.puts "| `#{att.ip}` | **#{att.threat_count}** | `#{att.max_threat_score}` | #{tags} | #{att.last_seen} |"
+      end
+    end
+    io.puts ""
+    io.puts "## 3. Recent Attack Signatures"
+    threats.first(15).each do |t|
+      io.puts "- `[#{t.time}]` **#{t.tag}** (Score: #{t.score}) from `#{t.ip}` via `#{t.method} #{t.path}`: *#{t.reason}*"
+    end
+    io.puts ""
+    io.puts "---"
+    io.puts "*Generated automatically by Crystal Traffic Analyzer Threat Intelligence Engine*"
+  end
 end
 
 ws "/live" do |socket|
   WS_HUB.add(socket)
   
-  # Send initial batch payload
   initial_payload = {
     type: "init",
     access_history: ACCESS_BUFFER.all,
+    threat_history: THREAT_BUFFER.all,
     error_history: ERROR_BUFFER.all,
-    viewers: WS_HUB.size
+    viewers: WS_HUB.size,
+    defcon: DEFCON_MONITOR.current_level,
+    threats_last_min: DEFCON_MONITOR.threat_count_last_min
   }.to_json
   
   begin
@@ -632,6 +1076,7 @@ end
 
 unless ENV["CRYSTAL_ENV"]? == "test"
   preseed_buffers
+  start_worker_pool(3)
   spawn tail_log("/var/log/nginx/access.log", false)
   spawn tail_log("/var/log/nginx/error.log", true)
 

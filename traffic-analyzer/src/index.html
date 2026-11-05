@@ -1,26 +1,26 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="cyberpunk">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
-  <title>Crystal Traffic Analyzer — Real-Time Nginx Telemetry</title>
+  <title>Crystal Traffic Analyzer — Real-Time Telemetry & Threat Radar</title>
   
   <!-- SEO & Social Metadata -->
-  <meta name="description" content="High-performance real-time Nginx traffic analyzer, security telemetry and live stream monitor built with Crystal and WebSockets.">
-  <meta name="keywords" content="nginx traffic analyzer, crystal, kemal, real-time telemetry, websocket, nginx logs, devops">
+  <meta name="description" content="High-performance real-time Nginx traffic analyzer, intrusion detection system (IDS) and security telemetry dashboard built with Crystal and WebSockets.">
+  <meta name="keywords" content="nginx traffic analyzer, crystal, kemal, real-time telemetry, threat detection, websocket, nginx logs, ids, waf">
   <meta name="author" content="Dragne Alexandru Mihai">
   <meta name="theme-color" content="#0c0e14">
 
   <!-- Open Graph / Facebook -->
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://crystal.micutu.com/">
-  <meta property="og:title" content="Crystal Traffic Analyzer — Real-Time Telemetry">
-  <meta property="og:description" content="Sub-millisecond Nginx traffic monitoring, live analytics and intrusion telemetry powered by Crystal.">
+  <meta property="og:title" content="Crystal Traffic Analyzer — Real-Time Telemetry & Threat Radar">
+  <meta property="og:description" content="Sub-millisecond Nginx traffic monitoring, heuristic threat detection and live analytics powered by Crystal.">
   
   <!-- Twitter -->
   <meta property="twitter:card" content="summary_large_image">
   <meta property="twitter:title" content="Crystal Traffic Analyzer">
-  <meta property="twitter:description" content="Real-time Nginx traffic dashboard and security telemetry built with Crystal.">
+  <meta property="twitter:description" content="Real-time Nginx traffic dashboard and intrusion telemetry built with Crystal.">
 
   <!-- Favicon & PWA -->
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -39,19 +39,26 @@
     <header class="app-header">
       <div class="brand">
         <div class="brand-logo">
-          <svg viewBox="0 0 64 64" width="32" height="32" fill="none">
-            <polygon points="32,6 56,22 46,56 18,56 8,22" fill="#131620" stroke="#7c4dff" stroke-width="3"/>
+          <svg viewBox="0 0 64 64" width="34" height="34" fill="none">
+            <polygon points="32,6 56,22 46,56 18,56 8,22" fill="#131620" stroke="var(--accent-color)" stroke-width="3"/>
             <polygon points="32,14 48,26 40,48 24,48 16,26" fill="rgba(124, 77, 255, 0.4)"/>
             <polyline points="22,34 30,42 42,24" stroke="#00e676" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </div>
         <div class="brand-text">
           <h1>Crystal<span class="brand-highlight">Traffic</span></h1>
-          <span class="brand-sub">Real-Time Nginx Telemetry</span>
+          <span class="brand-sub">Real-Time Telemetry & Threat Radar</span>
         </div>
       </div>
 
       <div class="header-controls">
+        <!-- DEFCON Threat Gauge -->
+        <div class="defcon-badge defcon-5" id="defcon-pill" title="Server Threat Alert Level (Evaluated in real-time)">
+          <span class="defcon-dot"></span>
+          <span class="defcon-text" id="defcon-text">DEFCON 5 — ALL CLEAR</span>
+        </div>
+
+        <!-- Connection Status -->
         <div class="status-badge" id="status-badge">
           <span class="status-dot pulse" id="connection-dot"></span>
           <span class="status-label" id="connection-text">Connecting...</span>
@@ -67,6 +74,15 @@
           <span id="viewers-count">1</span>
         </div>
 
+        <!-- Theme Selector -->
+        <div class="theme-switch-wrap">
+          <select id="theme-selector" class="theme-select" title="Switch Visual Theme">
+            <option value="cyberpunk">Cyberpunk Neon</option>
+            <option value="matrix">Matrix Terminal</option>
+            <option value="nordic">Nordic Midnight</option>
+          </select>
+        </div>
+
         <div class="action-buttons">
           <button id="btn-pause" class="btn btn-icon btn-secondary" title="Pause / Resume Live Feed (Space)">
             <svg id="icon-pause" viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
@@ -77,6 +93,17 @@
               <polygon points="5 3 19 12 5 21 5 3"></polygon>
             </svg>
             <span id="label-pause">Pause</span>
+          </button>
+
+          <button id="btn-report" class="btn btn-icon btn-secondary" title="Generate Security Incident Report">
+            <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" fill="none" stroke-width="2">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="16" y1="13" x2="8" y2="13"></line>
+              <line x1="16" y1="17" x2="8" y2="17"></line>
+              <polyline points="10 9 9 9 8 9"></polyline>
+            </svg>
+            <span>Report</span>
           </button>
 
           <button id="btn-clear" class="btn btn-icon btn-secondary" title="Clear Buffer & Counters">
@@ -102,7 +129,7 @@
             </div>
           </div>
 
-          <button id="btn-sound" class="btn btn-icon btn-secondary" title="Toggle Sound on 5xx Error">
+          <button id="btn-sound" class="btn btn-icon btn-secondary" title="Toggle Soundscape">
             <svg id="icon-sound-on" viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" fill="none" stroke-width="2">
               <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
               <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
@@ -130,7 +157,7 @@
       <div class="kpi-card">
         <div class="kpi-label">Total Requests</div>
         <div class="kpi-value" id="total-requests">0</div>
-        <div class="kpi-footer">Session requests</div>
+        <div class="kpi-footer">Memory buffer: <span id="buf-size">0</span></div>
       </div>
 
       <div class="kpi-card" id="card-bandwidth">
@@ -139,22 +166,42 @@
         <div class="kpi-footer">Total: <span id="bandwidth-total">0 MB</span></div>
       </div>
 
+      <div class="kpi-card" id="card-threats">
+        <div class="kpi-label">Threats Detected</div>
+        <div class="kpi-value error-color" id="threat-counter">0</div>
+        <div class="kpi-footer">Active signatures: <span id="threat-types-count">0</span></div>
+      </div>
+
       <div class="kpi-card" id="card-errors">
         <div class="kpi-label">Errors (4xx / 5xx)</div>
-        <div class="kpi-value error-color" id="total-errors">0</div>
+        <div class="kpi-value warning-color" id="total-errors">0</div>
         <div class="kpi-footer">Rate: <span id="error-rate">0.0%</span></div>
       </div>
 
       <div class="kpi-card">
         <div class="kpi-label">Unique Clients</div>
         <div class="kpi-value" id="unique-ips">0</div>
-        <div class="kpi-footer">Active IPs</div>
+        <div class="kpi-footer">Boți: <span id="bot-count">0</span> (<span id="bot-pct">0%</span>)</div>
       </div>
+    </section>
 
-      <div class="kpi-card">
-        <div class="kpi-label">Bot / Crawler</div>
-        <div class="kpi-value warning-color" id="bot-count">0</div>
-        <div class="kpi-footer"><span id="bot-pct">0%</span> of requests</div>
+    <!-- Time Machine / Replay Control Bar -->
+    <section class="time-machine-bar" id="time-machine-bar">
+      <div class="time-machine-left">
+        <span class="tm-icon">⏱️</span>
+        <span class="tm-label">Time Scrubber:</span>
+        <span class="tm-status" id="tm-status">Live Stream</span>
+      </div>
+      <div class="time-machine-center">
+        <input type="range" id="tm-slider" min="0" max="100" value="100" class="tm-slider">
+      </div>
+      <div class="time-machine-right">
+        <button id="btn-replay" class="btn btn-sm btn-secondary" title="Replay captured events">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+          </svg>
+          <span id="label-replay">Replay</span>
+        </button>
       </div>
     </section>
 
@@ -165,12 +212,13 @@
           <circle cx="11" cy="11" r="8"></circle>
           <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
         </svg>
-        <input type="text" id="filter-input" placeholder="Filter live stream by IP, path, status (e.g. 404, 500, /api), method (GET, POST), or bot..." autocomplete="off" spellcheck="false">
+        <input type="text" id="filter-input" placeholder="Filter live stream by IP, path, status (e.g. 404, 500, /api), threat (SQLi, Traversal), method, or bot..." autocomplete="off" spellcheck="false">
         <button id="filter-clear" class="btn-clear-search" style="display:none;" title="Clear filter">&times;</button>
       </div>
 
       <div class="quick-chips">
         <button class="chip active" data-filter="">All</button>
+        <button class="chip chip-threat" data-filter="threat">Threats Only 🚨</button>
         <button class="chip" data-filter="error">Errors (4xx/5xx)</button>
         <button class="chip" data-filter="bot">Bots Only</button>
         <button class="chip" data-filter="POST">POST</button>
@@ -195,6 +243,13 @@
           <line x1="12" y1="19" x2="20" y2="19"></line>
         </svg>
         Live Stream Table
+      </button>
+
+      <button class="tab-btn tab-security-btn" data-tab="tab-security">
+        <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" fill="none" stroke-width="2">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+        </svg>
+        Security Radar <span class="tab-badge-threat" id="threat-tab-badge">0</span>
       </button>
 
       <button class="tab-btn" data-tab="tab-analytics">
@@ -222,7 +277,7 @@
         <div class="card chart-card-wide">
           <div class="card-header">
             <h3>Live Traffic Throughput (Requests / sec)</h3>
-            <span class="card-hint">Last 60 seconds rolling window</span>
+            <span class="card-hint">Rolling 60-second window</span>
           </div>
           <div class="chart-canvas-wrap">
             <canvas id="trafficChart"></canvas>
@@ -255,7 +310,7 @@
         <div class="card-header table-header-flex">
           <div>
             <h3>Live Request Stream</h3>
-            <span class="card-hint">Showing last <span id="stream-count">0</span> matched requests</span>
+            <span class="card-hint">Showing last <span id="stream-count">0</span> matched requests (Click any IP to inspect)</span>
           </div>
           <div class="table-actions">
             <label class="auto-scroll-label">
@@ -268,13 +323,13 @@
           <table class="stream-table" id="stream-table">
             <thead>
               <tr>
-                <th width="95">Time</th>
-                <th width="85">Method</th>
+                <th width="90">Time</th>
+                <th width="80">Method</th>
                 <th width="75">Status</th>
                 <th>Endpoint / Path</th>
                 <th width="150">Client IP</th>
-                <th width="90">Size</th>
-                <th width="90">Type</th>
+                <th width="85">Size</th>
+                <th width="120">Security</th>
               </tr>
             </thead>
             <tbody id="stream-tbody">
@@ -285,12 +340,72 @@
       </div>
     </section>
 
-    <!-- Tab 3: Deep Analytics -->
+    <!-- Tab 3: Security Radar -->
+    <section class="tab-content" id="tab-security">
+      <!-- DEFCON Banner -->
+      <div class="defcon-banner defcon-bg-5" id="defcon-banner">
+        <div class="defcon-banner-left">
+          <div class="defcon-level-large" id="defcon-large-text">DEFCON 5</div>
+          <div class="defcon-status-subtitle" id="defcon-desc">NORMAL TELEMETRY • ALL SYSTEMS SECURE</div>
+        </div>
+        <div class="defcon-banner-right">
+          <div class="defcon-metric-box">
+            <span class="defcon-metric-val" id="threats-1m">0</span>
+            <span class="defcon-metric-lbl">Threats / Last Min</span>
+          </div>
+          <div class="defcon-metric-box">
+            <span class="defcon-metric-val" id="attackers-total">0</span>
+            <span class="defcon-metric-lbl">Hostile IPs</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="security-grid">
+        <!-- Attack Feed Table -->
+        <div class="card security-feed-card">
+          <div class="card-header">
+            <h3>Intrusion Detection Feed (IDS Attacks)</h3>
+            <span class="card-hint">Real-time heuristic evaluation</span>
+          </div>
+          <div class="table-responsive">
+            <table class="stream-table" id="threat-table">
+              <thead>
+                <tr>
+                  <th width="90">Time</th>
+                  <th width="75">Score</th>
+                  <th width="120">Signature</th>
+                  <th width="140">Attacker IP</th>
+                  <th>Target Endpoint / Payload</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody id="threat-tbody">
+                <!-- Dynamically populated -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Top Attackers Panel -->
+        <div class="card security-attackers-card">
+          <div class="card-header">
+            <h3>Top Hostile Sources</h3>
+            <span class="card-hint">By intrusion attempts</span>
+          </div>
+          <div class="rank-list" id="top-attackers-list">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: Deep Analytics -->
     <section class="tab-content" id="tab-analytics">
       <div class="analytics-grid">
         <div class="card">
           <div class="card-header">
             <h3>Top Client IPs</h3>
+            <span class="card-hint">Click IP to inspect</span>
           </div>
           <div class="rank-list" id="top-ips-list"></div>
         </div>
@@ -318,12 +433,12 @@
       </div>
     </section>
 
-    <!-- Tab 4: Error Logs -->
+    <!-- Tab 5: Error Logs -->
     <section class="tab-content" id="tab-errors">
       <div class="card">
         <div class="card-header">
           <h3>Nginx Server Error Logs</h3>
-          <span class="card-hint">Real-time /var/log/nginx/error.log stream</span>
+          <span class="card-hint">Live /var/log/nginx/error.log stream</span>
         </div>
         <div class="error-log-container" id="error-log-list">
           <!-- Populated dynamically -->
@@ -333,9 +448,82 @@
 
     <!-- Footer -->
     <footer class="app-footer">
-      <div>Crystal Traffic Analyzer v2.0 • Ultra-fast, zero-overhead Nginx monitoring</div>
-      <div>Host: <code>crystal.micutu.com</code> • Memory-safe Crystal execution</div>
+      <div>Crystal Traffic Analyzer v2.1 • Memory-Safe Crystal Heuristic Engine • Zero Overhead</div>
+      <div>Host: <code>crystal.micutu.com</code> • Sub-millisecond Nginx Telemetry</div>
     </footer>
+  </div>
+
+  <!-- IP Inspector Modal -->
+  <div class="modal-backdrop" id="ip-modal" style="display:none;">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span class="modal-ip-title" id="modal-ip-display">127.0.0.1</span>
+          <span class="badge" id="modal-threat-score-badge">Clean</span>
+        </div>
+        <button class="btn-close-modal" id="btn-close-ip-modal">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="modal-stats-grid">
+          <div class="modal-stat-box">
+            <span class="modal-stat-lbl">Total Requests</span>
+            <span class="modal-stat-val" id="modal-total-reqs">0</span>
+          </div>
+          <div class="modal-stat-box">
+            <span class="modal-stat-lbl">Error Rate</span>
+            <span class="modal-stat-val" id="modal-err-rate">0%</span>
+          </div>
+          <div class="modal-stat-box">
+            <span class="modal-stat-lbl">Threat Events</span>
+            <span class="modal-stat-val" id="modal-threat-events">0</span>
+          </div>
+          <div class="modal-stat-box">
+            <span class="modal-stat-lbl">First / Last Seen</span>
+            <span class="modal-stat-val-sm" id="modal-seen-times">—</span>
+          </div>
+        </div>
+
+        <div class="modal-section">
+          <div class="modal-sec-title">External Lookup & Verification</div>
+          <div class="modal-actions-bar">
+            <a href="#" target="_blank" id="link-abuseipdb" class="btn btn-sm btn-secondary">AbuseIPDB Check</a>
+            <a href="#" target="_blank" id="link-ipinfo" class="btn btn-sm btn-secondary">IPInfo Lookup</a>
+            <button id="btn-copy-ip" class="btn btn-sm btn-secondary">Copy IP</button>
+            <button id="btn-filter-this-ip" class="btn btn-sm btn-secondary">Filter Feed by IP</button>
+          </div>
+        </div>
+
+        <div class="modal-section">
+          <div class="modal-sec-title">Recent Accessed Endpoints</div>
+          <ul class="modal-list" id="modal-endpoints-list"></ul>
+        </div>
+
+        <div class="modal-section">
+          <div class="modal-sec-title">Observed User-Agents</div>
+          <ul class="modal-list" id="modal-ua-list"></ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Incident Report Modal -->
+  <div class="modal-backdrop" id="report-modal" style="display:none;">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span>Security Incident & Telemetry Report</span>
+        </div>
+        <button class="btn-close-modal" id="btn-close-report-modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="report-actions">
+          <button id="btn-copy-report" class="btn btn-sm btn-secondary">Copy Markdown</button>
+          <button id="btn-download-report" class="btn btn-sm btn-secondary">Download .md</button>
+        </div>
+        <pre class="report-content" id="report-content-text">Loading report...</pre>
+      </div>
+    </div>
   </div>
 
   <script src="/app.js"></script>
