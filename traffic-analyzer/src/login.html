@@ -2,37 +2,158 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Login - Traffic Analyzer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+  <title>Sign In — Crystal Traffic Analyzer</title>
+  <meta name="theme-color" content="#0c0e14">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/style.css">
   <style>
-    .login-container { display: flex; justify-content: center; align-items: center; height: 100vh; }
-    .login-box { background-color: var(--card-bg); padding: 40px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3); width: 100%; max-width: 400px; }
-    .login-box h2 { margin-bottom: 20px; text-align: center; }
-    .form-group { margin-bottom: 15px; }
-    .form-group label { display: block; margin-bottom: 5px; color: var(--text-secondary); }
-    .form-group input { width: 100%; padding: 10px; border: 1px solid var(--border-color); background-color: var(--bg-color); color: var(--text-primary); border-radius: 4px; font-size: 1rem; }
-    .btn { width: 100%; padding: 10px; background-color: var(--accent-color); color: #000; border: none; border-radius: 4px; font-weight: bold; cursor: pointer; font-size: 1rem; margin-top: 10px; }
-    .btn:hover { opacity: 0.9; }
-    .error-msg { color: var(--error-color); margin-bottom: 15px; text-align: center; display: none; background-color: rgba(207, 102, 121, 0.1); padding: 10px; border-radius: 4px; }
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      background: radial-gradient(circle at 50% 20%, #1a1e2e 0%, #0c0e14 70%);
+      padding: 20px;
+    }
+    .login-container {
+      width: 100%;
+      max-width: 420px;
+      animation: fadeIn 0.4s ease-out;
+    }
+    .login-card {
+      background: rgba(23, 27, 38, 0.85);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 14px;
+      padding: 36px 30px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5), 0 0 40px rgba(124, 77, 255, 0.08);
+    }
+    .login-brand {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      margin-bottom: 28px;
+    }
+    .login-brand-icon {
+      width: 56px;
+      height: 56px;
+      margin-bottom: 12px;
+      filter: drop-shadow(0 0 16px rgba(124, 77, 255, 0.4));
+    }
+    .login-brand h2 {
+      font-size: 1.5rem;
+      font-weight: 700;
+      color: #ffffff;
+      letter-spacing: -0.5px;
+    }
+    .login-brand p {
+      font-size: 0.85rem;
+      color: var(--text-secondary);
+      margin-top: 4px;
+    }
+    .form-group {
+      margin-bottom: 20px;
+    }
+    .form-group label {
+      display: block;
+      font-size: 0.82rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+    }
+    .form-group input {
+      width: 100%;
+      padding: 12px 14px;
+      background: rgba(12, 14, 20, 0.7);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      color: #ffffff;
+      font-size: 0.95rem;
+      outline: none;
+      transition: all 0.2s ease;
+    }
+    .form-group input:focus {
+      border-color: var(--accent-color);
+      box-shadow: 0 0 0 3px rgba(124, 77, 255, 0.2);
+    }
+    .btn-login {
+      width: 100%;
+      padding: 13px;
+      background: linear-gradient(135deg, #7c4dff 0%, #651fff 100%);
+      color: #ffffff;
+      border: none;
+      border-radius: 8px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 4px 15px rgba(124, 77, 255, 0.3);
+      transition: all 0.2s ease;
+      margin-top: 8px;
+    }
+    .btn-login:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 6px 20px rgba(124, 77, 255, 0.45);
+    }
+    .btn-login:active {
+      transform: translateY(0);
+    }
+    .error-msg {
+      background: rgba(255, 23, 68, 0.12);
+      border: 1px solid rgba(255, 23, 68, 0.4);
+      color: #ff5252;
+      padding: 12px 14px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      margin-bottom: 20px;
+      display: none;
+      text-align: center;
+    }
+    .login-footer {
+      text-align: center;
+      margin-top: 24px;
+      font-size: 0.75rem;
+      color: rgba(255, 255, 255, 0.35);
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
   </style>
 </head>
 <body>
   <div class="login-container">
-    <div class="login-box">
-      <h2>Traffic Analyzer</h2>
+    <div class="login-card">
+      <div class="login-brand">
+        <svg class="login-brand-icon" viewBox="0 0 64 64" fill="none">
+          <polygon points="32,6 56,22 46,56 18,56 8,22" fill="#131620" stroke="#7c4dff" stroke-width="3"/>
+          <polygon points="32,14 48,26 40,48 24,48 16,26" fill="rgba(124, 77, 255, 0.4)"/>
+          <polyline points="22,34 30,42 42,24" stroke="#00e676" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <h2>Crystal Traffic</h2>
+        <p>Enterprise Nginx Telemetry Access</p>
+      </div>
+
       <div class="error-msg" id="error-msg">Invalid username or password.</div>
+
       <form action="/login" method="POST">
         <div class="form-group">
           <label for="username">Username</label>
-          <input type="text" id="username" name="username" required autofocus>
+          <input type="text" id="username" name="username" required autofocus placeholder="admin">
         </div>
         <div class="form-group">
           <label for="password">Password</label>
-          <input type="password" id="password" name="password" required>
+          <input type="password" id="password" name="password" required placeholder="••••••••••••">
         </div>
-        <button type="submit" class="btn">Login</button>
+        <button type="submit" class="btn-login">Authenticate</button>
       </form>
+
+      <div class="login-footer">
+        Protected by Rate-Limiting & HTTP-Only Encrypted Sessions
+      </div>
     </div>
   </div>
 </body>
