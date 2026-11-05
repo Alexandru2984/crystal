@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-and-build:
+    name: Test & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Crystal
+        uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: 1.18.2
+
+      - name: Install Shards
+        working-directory: traffic-analyzer
+        run: shards install
+
+      - name: Run Specs
+        working-directory: traffic-analyzer
+        env:
+          CRYSTAL_ENV: test
+        run: crystal spec
+
+      - name: Build Release Binary
+        working-directory: traffic-analyzer
+        run: crystal build src/analyzer.cr --release -o bin/analyzer
