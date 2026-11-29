@@ -23,8 +23,17 @@ fi
 release_id=$(git rev-parse HEAD)
 previous=$(readlink "$repo_root/.releases/current" || true)
 release="$repo_root/.releases/$release_id"
+healthy() {
+  systemctl is-active --quiet traffic-analyzer.service &&
+    curl --fail --silent --max-time 2 http://127.0.0.1:8070/health |
+      python3 -c 'import json,sys; assert json.load(sys.stdin)=={"status":"ok"}'
+}
 if [[ "$previous" == "$release_id" && -x "$release/bin/analyzer" ]]; then
-  printf 'Release %s is already active.\n' "$release_id"
+  if ! healthy; then
+    printf 'Selected release is unhealthy; refusing to skip deployment checks.\n' >&2
+    exit 1
+  fi
+  printf 'Release %s is already active and healthy.\n' "$release_id"
   exit 0
 fi
 staging=$(mktemp -d "$repo_root/.releases/.prepare-XXXXXX")
@@ -62,7 +71,7 @@ mv -Tf -- "$repo_root/.releases/current.next" "$repo_root/.releases/current"
 activated=1
 sudo -n systemctl restart traffic-analyzer.service
 for attempt in {1..30}; do
-  if curl --fail --silent --max-time 2 http://127.0.0.1:8070/health | python3 -c 'import json,sys; assert json.load(sys.stdin)=={"status":"ok"}'; then
+  if healthy; then
     printf 'Activated and verified release %s.\n' "$release_id"
     activated=0
     exit 0

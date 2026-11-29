@@ -2,34 +2,61 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crystal-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test-and-build:
-    name: Test & Build
+    name: Security, browser and release checks
     runs-on: ubuntu-latest
-
+    timeout-minutes: 20
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
-
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - name: Install Crystal
-        uses: crystal-lang/install-crystal@v1
+        uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
         with:
           crystal: 1.18.2
-
-      - name: Install Shards
+      - name: Install Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: traffic-analyzer/package-lock.json
+      - name: Install locked dependencies
         working-directory: traffic-analyzer
-        run: shards install
-
-      - name: Run Specs
+        run: |
+          shards install --production
+          npm ci --ignore-scripts
+      - name: Crystal security and parser specs
         working-directory: traffic-analyzer
-        env:
-          CRYSTAL_ENV: test
-        run: crystal spec
-
-      - name: Build Release Binary
+        run: |
+          crystal tool format --check src/*.cr spec/*.cr
+          crystal spec
+      - name: Browser logic and syntax checks
         working-directory: traffic-analyzer
-        run: crystal build src/analyzer.cr --release -o bin/analyzer
+        run: |
+          npm test
+          npm run check
+      - name: Deployment activation and rollback regressions
+        run: python3 scripts/test_deploy.py
+      - name: Build release
+        working-directory: traffic-analyzer
+        run: |
+          mkdir -p bin
+          crystal build src/analyzer.cr --release --no-debug -o bin/analyzer
+      - name: Install test browser
+        working-directory: traffic-analyzer
+        run: npx playwright install --with-deps chromium
+      - name: HTTP, WebSocket and responsive browser regressions
+        run: python3 scripts/verify.py --binary traffic-analyzer/bin/analyzer --browser

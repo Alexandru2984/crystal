@@ -41,7 +41,7 @@ def scenario(healthy):
         commands = root / 'commands'
         commands.mkdir()
         executable(commands / 'crystal', '#!' + sys.executable + '\nfrom pathlib import Path\nimport sys\nif "-o" in sys.argv:\n p=Path(sys.argv[sys.argv.index("-o")+1]);p.write_text("#!/bin/sh\\nexit 0\\n");p.chmod(0o755)\n')
-        for command in ['node', 'shards', 'sleep']:
+        for command in ['node', 'shards', 'sleep', 'systemctl']:
             executable(commands / command, '#!/bin/sh\nexit 0\n')
         executable(commands / 'sudo', '#!/bin/sh\nprintf "restart\\n" >> "$DEPLOY_TEST_RESTARTS"\n')
         executable(commands / 'curl', '#!/bin/sh\nprintf \'{"status":"ok"}\'\n' if healthy else '#!/bin/sh\nexit 1\n')

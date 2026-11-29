@@ -1,11 +1,11 @@
 {
   "name": "Crystal Traffic Analyzer",
-  "short_name": "TrafficAnalyzer",
-  "description": "Real-time Nginx traffic telemetry and security dashboard built with Crystal",
+  "short_name": "Crystal Traffic",
+  "description": "Private traffic monitoring and investigation workspace",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0c0e14",
-  "theme_color": "#7c4dff",
+  "background_color": "#0b1120",
+  "theme_color": "#38bdf8",
   "icons": [
     {
       "src": "/favicon.svg",
