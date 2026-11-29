@@ -122,3 +122,13 @@ describe ThreatEngine do
     ThreatEngine.evaluate("/?file=%252e%252e%252fetc%252fpasswd", "Mozilla", false).tag.should eq("Path Traversal")
   end
 end
+
+describe TelemetryPrivacy do
+  it "escapes Markdown delimiters and raw HTML in downloadable reports" do
+    result = TelemetryPrivacy.markdown("`<img src=x onerror=evil()>|\n")
+    result.should_not contain("<img")
+    result.should_not contain("`")
+    result.should_not contain("|")
+    result.should_not contain("\n")
+  end
+end

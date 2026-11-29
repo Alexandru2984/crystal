@@ -643,8 +643,9 @@ class WebSocketHub
     @mutex = Mutex.new
   end
 
-  def add(socket : HTTP::WebSocket)
+  def add(socket : HTTP::WebSocket, initial : String)
     queue = Channel(String).new(32)
+    queue.send(initial)
     @mutex.synchronize { @clients[socket] = Client.new(socket, queue) }
     spawn do
       begin
@@ -661,7 +662,11 @@ class WebSocketHub
   def remove(socket : HTTP::WebSocket)
     client = @mutex.synchronize { @clients.delete(socket) }
     client.try &.queue.close
-    socket.close rescue nil
+    if socket.is_a?(BoundedWebSocket)
+      socket.disconnect
+    else
+      socket.close rescue nil
+    end
   end
 
   def broadcast(message : String)
@@ -694,9 +699,14 @@ class SocketMessageBuffer < IO::Memory
 end
 
 class BoundedWebSocket < HTTP::WebSocket
-  def initialize(io : IO)
-    super(io, sync_close: false)
+  def initialize(@transport : IO)
+    super(@transport, sync_close: false)
     @current_message = SocketMessageBuffer.new
+  end
+
+  def disconnect
+    @closed = true
+    @transport.close rescue nil
   end
 end
 
@@ -708,11 +718,14 @@ class LiveHandler < HTTP::WebSocketHandler
   def call(context) : Nil
     request = context.request
     unless websocket_upgrade_request?(request) && request.headers["Sec-WebSocket-Version"]? == "13"
+      context.response.headers["Connection"] = "close"
+      context.response.headers["Sec-WebSocket-Version"] = "13"
       context.response.status_code = 426
       return
     end
     key = request.headers["Sec-WebSocket-Key"]?
     unless key && key.bytesize == 24
+      context.response.headers["Connection"] = "close"
       context.response.status_code = 400
       return
     end
@@ -756,7 +769,7 @@ end
 
 # --- Concurrency Pipeline: CSP Channels in Crystal ---
 
-LOG_CHANNEL = Channel(Tuple(String, Bool)).new(2000)
+LOG_CHANNEL = Channel(Tuple(String, Bool)).new(512)
 
 def start_worker_pool(num_workers = 3)
   num_workers.times do |worker_id|
@@ -986,9 +999,10 @@ post "/login" do |env|
   admin_hash = ENV["ADMIN_PASS_HASH"]?
   authenticated = false
 
-  if admin_user && admin_hash && username == admin_user && (pw = password) && pw.bytesize <= 72 && pw.bytesize > 0
+  if admin_user && admin_hash && (pw = password) && pw.bytesize <= 72 && pw.bytesize > 0
     begin
-      authenticated = Crypto::Bcrypt::Password.new(admin_hash).verify(pw)
+      valid_password = Crypto::Bcrypt::Password.new(admin_hash).verify(pw)
+      authenticated = valid_password && username == admin_user
     rescue
       authenticated = false
     end
@@ -1086,7 +1100,7 @@ get "/api/report" do |env|
     io.puts ""
     io.puts "## 3. Recent Attack Signatures"
     threats.last(15).reverse.each do |t|
-      io.puts "- `[#{t.time}]` **#{t.tag}** (Score: #{t.score}) from `#{t.ip}` via `#{t.method} #{t.path}`: *#{t.reason}*"
+      io.puts "- `[#{TelemetryPrivacy.markdown(t.time)}]` **#{t.tag}** (Score: #{t.score}) from `#{t.ip}` via `#{t.method} #{TelemetryPrivacy.markdown(t.path)}`: *#{t.reason}*"
     end
     io.puts ""
     io.puts "---"
@@ -1112,14 +1126,13 @@ def stream_socket(socket : HTTP::WebSocket, env : HTTP::Server::Context)
     access_history:   ACCESS_BUFFER.all,
     threat_history:   THREAT_BUFFER.all,
     error_history:    ERROR_BUFFER.all,
-    viewers:          WS_HUB.size,
+    viewers:          WS_HUB.size + 1,
     defcon:           DEFCON_MONITOR.current_level,
     threats_last_min: DEFCON_MONITOR.threat_count_last_min,
   }.to_json
 
   begin
-    socket.send(initial_payload)
-    WS_HUB.add(socket)
+    WS_HUB.add(socket, initial_payload)
   rescue
     WS_HUB.remove(socket)
   end

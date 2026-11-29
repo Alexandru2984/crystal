@@ -34,3 +34,10 @@ Top threats: identity spoofing at the proxy boundary; information disclosure via
 Use the incident runbook added with operational documentation. Its walkthrough is a local exercise, not evidence of a real external incident response rehearsal. Cloudflare already carries traffic; GitHub hosts source/CI. No new telemetry, enrichment or analytics vendor is needed for this release. Contract/DPA status and regulatory scope cannot be determined from this checkout. Assess the actual data and applicable notification obligations with the owner if an incident occurs.
 
 Verdict at baseline: **mitigate before deploying new functionality**. This is a scoped technical review, not a penetration-test certificate or a claim that every vulnerability is removed.
+
+
+## Upstream dependency findings
+
+The baseline Kemal 1.11.0 predates published fixes for HEAD/filter authorization bypass, range amplification and rejected-upgrade handling, plus later route-boundary and router WebSocket authorization fixes. Upgraded to the published **1.15.0** tag and locked dependencies. Source: [official Kemal advisories](https://github.com/kemalcr/kemal/security/advisories), [1.15.0 changelog](https://github.com/kemalcr/kemal/blob/v1.15.0/CHANGELOG.md). Affected code paths vary; this review did not attempt to exploit those issues on production.
+
+The browser regression also caught `Referrer-Policy: no-referrer` making form POST Origin opaque in Chromium. Policy is now `same-origin`: same-origin form submissions retain a verifiable origin, external navigations receive no referrer. Write requests still reject absent, null and foreign origins. Rejected upgrades close their connection. Login only accepts URL-encoded forms; the app has no upload surface. Report fields escape HTML and Markdown delimiters.

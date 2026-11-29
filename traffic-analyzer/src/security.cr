@@ -1,4 +1,7 @@
+require "html"
+
 module SecurityPolicy
+  MAX_VIEWERS  = 8
   COOKIE       = "__Host-crystal"
   ORIGIN       = ENV["APP_ORIGIN"]? || "https://crystal.micutu.com"
   PUBLIC_PATHS = Set{"/login", "/health", "/robots.txt", "/style.css", "/login.css", "/app.js", "/core.js", "/workspace.js", "/vendor/chart.umd.min.js", "/favicon.svg", "/favicon.ico", "/manifest.json"}
@@ -35,6 +38,10 @@ module TelemetryPrivacy
     "#{pieces[0]}?#{keys.join('&')}"
   end
 
+  def self.markdown(value : String) : String
+    HTML.escape(value).gsub('`', "&#96;").gsub('|', "&#124;").gsub('\\', "&#92;").gsub(/[\r\n]/, " ")
+  end
+
   def self.error(value : String) : String
     value.gsub(/(?:https?:\/\/|\/)[^\s"<>]+/) { |url| self.url(url) }
       .gsub(/\b(authorization|cookie|password|token|secret|api[_-]?key)\s*[:=]\s*[^\s,;]+/i, "\\1=[redacted]")
@@ -52,17 +59,24 @@ class SecurityHandler
     headers["Pragma"] = "no-cache"
     headers["X-Content-Type-Options"] = "nosniff"
     headers["X-Frame-Options"] = "DENY"
-    headers["Referrer-Policy"] = "no-referrer"
+    headers["Referrer-Policy"] = "same-origin"
     headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
     headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     path = env.request.path
+    unless path.starts_with?("/") && /\A[A-Z]+\z/.matches?(env.request.method)
+      return reject(env, 400, "Malformed request")
+    end
+    if path == "/login" && env.request.method == "POST"
+      media_type = env.request.headers["Content-Type"]?.try(&.split(';', 2).first.downcase)
+      return reject(env, 415, "Use a URL-encoded login form") unless media_type == "application/x-www-form-urlencoded"
+    end
     if {"POST", "PUT", "PATCH", "DELETE"}.includes?(env.request.method) && !SecurityPolicy.allowed_origin?(env.request)
       return reject(env, 403, "Forbidden origin")
     end
     if path == "/live"
       return reject(env, 403, "Forbidden origin") unless SecurityPolicy.allowed_origin?(env.request)
-      return reject(env, 503, "Viewer capacity reached") if WS_HUB.size >= 32
+      return reject(env, 503, "Viewer capacity reached") if WS_HUB.size >= SecurityPolicy::MAX_VIEWERS
     end
     unless SecurityPolicy::PUBLIC_PATHS.includes?(path)
       token = env.request.cookies[SecurityPolicy::COOKIE]?.try(&.value)
@@ -79,6 +93,7 @@ class SecurityHandler
   end
 
   private def reject(env, code, message)
+    env.response.headers["Connection"] = "close"
     env.response.status_code = code
     env.response.content_type = "application/json"
     env.response.print({error: message}.to_json)
