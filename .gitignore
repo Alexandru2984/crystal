@@ -6,6 +6,11 @@ data/
 build/
 lib/
 bin/
-shard.lock
 .env
 .DS_Store
+
+node_modules/
+.releases/
+.build-cache/
+.deploy.lock
+__pycache__/

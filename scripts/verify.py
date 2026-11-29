@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Isolated HTTP/WebSocket regression suite, using synthetic logs and credentials."""
+import argparse
+import base64
+import http.client
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import tempfile
+import time
+from datetime import datetime, timezone
+from urllib.parse import urlencode
+
+ROOT = Path(__file__).resolve().parents[1]
+# Public low-cost fixture, never a deployment credential.
+FIXTURE_HASH = '$2a$04$pPbeQD5c.0NqI.bJBFTUw.Ch9XANi0zwwV3pbiv6KTDZKGsqhKAjm'
+
+
+def request(port, method, path, body=None, cookie=None, origin=True, extra=None):
+    headers = {'Origin': f'http://127.0.0.1:{port}'} if origin else {}
+    if cookie:
+        headers['Cookie'] = cookie
+    if body is not None:
+        headers['Content-Type'] = 'application/x-www-form-urlencoded'
+        body = urlencode(body) if isinstance(body, dict) else body
+    headers.update(extra or {})
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+    connection.request(method, path, body, headers)
+    response = connection.getresponse()
+    result = response.status, dict(response.getheaders()), response.read()
+    connection.close()
+    return result
+
+
+def open_socket(port, cookie):
+    connection = socket.create_connection(('127.0.0.1', port), timeout=10)
+    key = base64.b64encode(os.urandom(16)).decode()
+    connection.sendall((f'GET /live HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nCookie: {cookie}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n\r\n').encode())
+    reader = connection.makefile('rb')
+    status = reader.readline()
+    assert b'101' in status, status
+    while reader.readline() != b'\r\n':
+        pass
+    return connection, reader
+
+
+def frame(reader):
+    header = reader.read(2)
+    assert len(header) == 2, 'Socket closed without expected frame'
+    opcode, size = header[0] & 15, header[1] & 127
+    if size == 126:
+        size = struct.unpack('!H', reader.read(2))[0]
+    elif size == 127:
+        size = struct.unpack('!Q', reader.read(8))[0]
+    return opcode, reader.read(size)
+
+
+def checks(port, log_path):
+    assert request(port, 'GET', '/health')[2] == b'{"status":"ok"}'
+    assert request(port, 'GET', '/api/overview')[0] == 401
+    assert request(port, 'GET', '/health/private')[0] == 302
+    assert request(port, 'HEAD', '/api/report')[0] == 401
+    assert request(port, 'GET', '/login-extra')[0] == 302
+    assert request(port, 'POST', '/login', {'username': 'fixture', 'password': 'fixture-password-only'}, origin=False)[0] == 403
+    upgrade = {'Connection': 'Upgrade', 'Upgrade': 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='}
+    assert request(port, 'GET', '/live', extra=upgrade)[0] == 401
+    assert request(port, 'GET', '/live', origin=False, extra=upgrade)[0] == 403
+    status, headers, _ = request(port, 'POST', '/login', {'username': 'fixture', 'password': 'fixture-password-only'})
+    assert status == 302, status
+    cookie_header = headers.get('Set-Cookie', '')
+    assert all(value in cookie_header for value in ['__Host-crystal=', 'Secure', 'HttpOnly', 'SameSite=Strict', 'path=/'])
+    cookie = cookie_header.split(';')[0]
+    status, headers, body = request(port, 'GET', '/', cookie=cookie)
+    assert status == 200
+    assert 'no-store' in headers['Cache-Control']
+    assert "script-src 'self';" in headers['Content-Security-Policy']
+    assert b'analytics.micutu.com' not in body
+    assert request(port, 'GET', '/api/ip/not-an-ip', cookie=cookie)[0] == 400
+    assert request(port, 'GET', '/logout', cookie=cookie)[0] in (404, 405)
+    assert request(port, 'POST', '/logout', cookie=cookie, origin=False)[0] == 403
+    assert request(port, 'POST', '/login', 'x=' + 'a' * 5000)[0] == 413
+    assert request(port, 'POST', '/login', '{}', extra={'Content-Type': 'application/json'})[0] == 415
+    assert request(port, 'GET', '/live', cookie=cookie, extra={**upgrade, 'Sec-WebSocket-Version': '99'})[0] == 426
+    raw = socket.create_connection(('127.0.0.1', port), timeout=5)
+    raw.sendall(b'GE T/health HTTP/1.1\r\nHost: localhost\r\n\r\n')
+    assert b'400' in raw.recv(256)
+    raw.close()
+    connection, reader = open_socket(port, cookie)
+    opcode, data = frame(reader)
+    assert opcode == 1
+    snapshot = json.loads(data)
+    assert snapshot['type'] == 'init' and snapshot['defcon'] == 5
+    assert len(snapshot['access_history']) == 40
+    assert b'fixture-secret' not in data and b'private-code' not in data
+    # Enforce the actual viewer cap before allocating more socket buffers.
+    extra_sockets = [open_socket(port, cookie) for _ in range(7)]
+    for _, stream in extra_sockets:
+        assert frame(stream)[0] == 1
+    assert request(port, 'GET', '/live', cookie=cookie, extra=upgrade)[0] == 503
+    for transport, stream in extra_sockets:
+        stream.close()
+        transport.close()
+    time.sleep(.1)
+    # A 5 KiB message must be rejected before full message assembly.
+    oversized, stream = open_socket(port, cookie)
+    assert frame(stream)[0] == 1
+    mask = os.urandom(4)
+    payload = b'x' * 5000
+    oversized.sendall(bytes([0x81, 0xfe]) + struct.pack('!H', len(payload)) + mask + bytes(value ^ mask[index % 4] for index, value in enumerate(payload)))
+    assert stream.read(1) == b''
+    stream.close()
+    oversized.close()
+    # Follow a new line through tail -> parser -> live socket; do not touch real logs.
+    stamp = datetime.now(timezone.utc).strftime('%d/%b/%Y:%H:%M:%S +0000')
+    with log_path.open('a') as output:
+        output.write(f'192.0.2.9 - - [{stamp}] "GET /live-probe?token=fixture-secret HTTP/1.1" 200 12 "-" "test"\n')
+    for _ in range(10):
+        opcode, data = frame(reader)
+        payload = json.loads(data) if opcode == 1 else {}
+        if payload.get('type') == 'access':
+            assert payload['path'] == '/live-probe?token=[redacted]'
+            break
+    else:
+        raise AssertionError('New tail event was not streamed')
+    assert request(port, 'POST', '/logout', cookie=cookie)[0] == 302
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        opcode, data = frame(reader)
+        if opcode == 8:
+            assert struct.unpack('!H', data[:2])[0] == 4001
+            break
+    else:
+        raise AssertionError('Logged-out socket remained open')
+    connection.close()
+    assert request(port, 'GET', '/api/report', cookie=cookie)[0] == 401
+    for _ in range(5):
+        assert request(port, 'POST', '/login', {'username': 'wrong', 'password': 'wrong'}, extra={'X-Real-IP': '192.0.2.200'})[0] == 401
+    status, headers, _ = request(port, 'POST', '/login', {'username': 'wrong', 'password': 'wrong'}, extra={'X-Real-IP': '192.0.2.200', 'CF-Connecting-IP': '192.0.2.201', 'X-Forwarded-For': '192.0.2.202'})
+    assert status == 429 and int(headers['Retry-After']) > 0
+    print('HTTP/WebSocket: authentication, origin, cookies, limits, redaction, live tail and logout revocation passed.', flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--binary', required=True)
+    parser.add_argument('--browser', action='store_true')
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix='crystal-verify-') as directory:
+        folder = Path(directory)
+        for name in ['public', 'src']:
+            (folder / name).symlink_to(ROOT / 'traffic-analyzer' / name, target_is_directory=True)
+        access = folder / 'access.log'
+        stamp = datetime.now(timezone.utc).strftime('%d/%b/%Y:%H:%M:%S +0000')
+        lines = []
+        for index in range(40):
+            path = '/search?q=UNION%20SELECT&token=fixture-secret' if index % 10 == 0 else f'/api/resource-{index % 4}?code=private-code'
+            status = 503 if index % 5 == 0 else 200
+            lines.append(f'192.0.2.{index % 3 + 1} - - [{stamp}] "GET {path} HTTP/1.1" {status} 120 "https://example.com/?code=private-code" "Mozilla/5.0"')
+        access.write_text('\n'.join(lines) + '\n')
+        (folder / 'error.log').write_text('')
+        # Choose a free test port; the application itself never silently changes ports.
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            port = listener.getsockname()[1]
+        env = {**os.environ, 'PORT': str(port), 'APP_ORIGIN': f'http://127.0.0.1:{port}', 'ACCESS_LOG_PATH': str(access), 'ERROR_LOG_PATH': str(folder / 'error.log'), 'ADMIN_USER': 'fixture', 'ADMIN_PASS_HASH': FIXTURE_HASH}
+        env.pop('CRYSTAL_ENV', None)
+        with (folder / 'server.log').open('w+') as log:
+            process = subprocess.Popen([str(Path(args.binary).resolve())], cwd=folder, env=env, stdout=log, stderr=log, start_new_session=True)
+            try:
+                for _ in range(100):
+                    if process.poll() is not None:
+                        raise RuntimeError('Test server exited early')
+                    try:
+                        if request(port, 'GET', '/health')[0] == 200:
+                            break
+                    except OSError:
+                        time.sleep(.1)
+                else:
+                    raise RuntimeError('Test server did not become ready')
+                checks(port, access)
+                if args.browser:
+                    subprocess.run(['node', str(ROOT / 'traffic-analyzer/test/browser.cjs')], env={**env, 'TEST_ACCESS_LOG': str(access)}, check=True)
+            except BaseException:
+                log.flush()
+                log.seek(0)
+                print(log.read()[-5000:])
+                raise
+            finally:
+                import signal
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+
+
+if __name__ == '__main__':
+    main()

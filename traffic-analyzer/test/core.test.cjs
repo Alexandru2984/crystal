@@ -7,6 +7,7 @@ test('combines structured predicates and selected filters', () => {
   assert.equal(C.matches(event, {query: 'status:5xx method:POST score:80 bot:true path:/api', score: 75}), true);
   assert.equal(C.matches(event, {query: 'status:4xx'}), false);
   assert.equal(C.matches(event, {query: 'bot:false'}), false);
+  assert.equal(C.matches({...event, ip: '192.0.2.10'}, {query: 'ip:192.0.2.1'}), false);
   assert.equal(C.matches(event, {score: 90}), false);
   assert.equal(C.matches(event, {minutes: 5}, Date.UTC(2026,10,29,12,6)), false);
   assert.equal(C.matches(event, {query: 'ip:192.0.2.1 SQLi'}), true);

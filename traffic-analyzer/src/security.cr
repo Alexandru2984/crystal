@@ -6,6 +6,22 @@ module SecurityPolicy
   ORIGIN       = ENV["APP_ORIGIN"]? || "https://crystal.micutu.com"
   PUBLIC_PATHS = Set{"/login", "/health", "/robots.txt", "/style.css", "/login.css", "/app.js", "/core.js", "/workspace.js", "/vendor/chart.umd.min.js", "/favicon.svg", "/favicon.ico", "/manifest.json"}
 
+  def self.validate_configuration!
+    username = ENV["ADMIN_USER"]?
+    hash = ENV["ADMIN_PASS_HASH"]?
+    raise "Configure ADMIN_USER and ADMIN_PASS_HASH before starting" unless username && !username.empty? && username.bytesize <= 128 && hash
+    begin
+      Crypto::Bcrypt::Password.new(hash)
+    rescue
+      raise "ADMIN_PASS_HASH must be a valid bcrypt hash"
+    end
+    origin = URI.parse(ORIGIN)
+    local = {"127.0.0.1", "localhost", "::1"}.includes?(origin.host)
+    unless (origin.scheme == "https" || (origin.scheme == "http" && local)) && origin.host && origin.path.empty? && !origin.user && !origin.query && !origin.fragment
+      raise "APP_ORIGIN must be an HTTPS origin, or HTTP on loopback for local testing"
+    end
+  end
+
   def self.client_ip(request : HTTP::Request) : String
     remote = request.remote_address
     peer = remote.is_a?(Socket::IPAddress) ? remote.address : "unknown"

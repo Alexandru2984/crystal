@@ -1163,6 +1163,7 @@ end
 # --- Port Allocation & Startup ---
 
 unless ENV["CRYSTAL_ENV"]? == "test"
+  SecurityPolicy.validate_configuration!
   preseed_buffers
   start_worker_pool(3)
   spawn tail_log(ACCESS_LOG_PATH, false)

@@ -1,85 +1,55 @@
-# Crystal Traffic Analyzer & Threat Radar v2.1
+# Crystal Traffic 3.0
 
-A blazing-fast, sub-millisecond real-time Nginx traffic telemetry and **Intrusion Detection System (IDS / Threat Radar)** built entirely with **Crystal**, **Kemal**, and **WebSockets**.
+A private operations workspace for Nginx traffic, built with Crystal, Kemal and self-hosted Chart.js. Observe live requests, review heuristic signatures and investigate suspicious sources without sending telemetry to an analytics or enrichment service.
 
-Designed for high-throughput production environments behind **Nginx**, **Cloudflare Tunnels**, and systemd sandboxing.
+## In the workspace
 
----
+- Live request stream, status/method charts, source rankings and error logs.
+- Structured search: `status:5xx path:/api`, `ip:192.0.2.1`, `method:POST score:75`, `bot:true`; combine with severity and time-window filters.
+- Up to 12 browser-local saved views and CSV/JSON exports of the filtered retained requests.
+- Endpoint error analysis, IP profiles, a 32-IP watchlist and a configurable alert inbox with acknowledgements. Alerts run while the page is open and live; they are not background notifications.
+- Pause/resume, a working history scrubber, selectable replay speeds and authoritative reconnect snapshots.
+- Log readability, ingestion/rejected-line counts, uptime, retention and profile-eviction indicators.
+- Three visual themes, optional alert sounds, keyboard navigation, accessible dialogs, reduced motion and responsive layouts from 320 px upward.
 
-## What Makes it Stand Out? (Leveraging Crystal's Superpowers)
+Detection is passive. A signature match does not prove compromise, a successful attack or blocked traffic. The software is not an enforcing WAF. No guaranteed latency, memory use, throughput or zero-GC claim is made.
 
-### 🛡️ Heuristic Threat Detection Engine (Mini-IDS / WAF in Crystal)
-Crystal runs at bare-metal C speed with zero GC pauses during evaluation. Every incoming Nginx access log line is analyzed in sub-milliseconds:
-- **SQL Injection (SQLi):** `UNION SELECT`, `' OR 1=1`, `information_schema`, `sleep()`, hex encodings.
-- **Path Traversal & LFI:** `../`, `%2e%2e%2f`, `/etc/passwd`, `/etc/shadow`, `win.ini`.
-- **Sensitive Config & Admin Probes:** `.env`, `.git/`, `.aws/`, `wp-config.php`, `wp-login.php`, `xmlrpc.php`, `phpmyadmin`, `id_rsa`, `actuator/health`, `telescope`, `solr/`, `cgi-bin`.
-- **Command Injection:** `;cat /etc/passwd`, `|id`, `$(whoami)`, `bash -i`, `nc -e`, `curl http`.
-- **Velocity Burst / DoS Heuristic:** Sliding window rate tracking (>25 req/5s per IP) automatically flags velocity anomalies.
-- **Dynamic Threat Scoring:** Every request receives a score (0–100) and an intrusion tag.
+## Security and retention
 
-### 🚨 Real-Time DEFCON Threat Level Monitor
-Server-wide security threat level dynamically calculated based on attack frequency and severity over rolling 60-second windows:
-- **DEFCON 5:** All Clear (0 threats)
-- **DEFCON 4:** Guarded (minor crawler/scanner probing)
-- **DEFCON 3:** Elevated (multiple sensitive file targets)
-- **DEFCON 2:** Substantial (active SQLi, Traversal or Command Injection attacks)
-- **DEFCON 1:** Critical (high-velocity DoS burst or coordinated multi-vector intrusion)
+Authentication uses bcrypt and opaque random session tokens in a `__Host-` cookie with Secure, HttpOnly and SameSite=Strict. Sessions expire after 24 hours or one hour without an authenticated HTTP request. HTTP checks and open sockets share revocation; sockets recheck within five seconds. Login is throttled per canonical IP and by an aggregate CPU budget. Write requests and socket handshakes require the configured origin.
 
-### ⚡ Communicating Sequential Processes (CSP) via Crystal Channels
-- Tail fibers read directly from `/var/log/nginx/` and pass raw log lines into typed `Channel(Tuple(String, Bool))` instances.
-- A concurrent pool of worker fibers processes regex parsing, threat evaluation, and IP profile updates simultaneously without blocking log ingestion.
-- Sub-millisecond broadcast latency to all connected WebSocket clients.
+Nginx overwrites `X-Real-IP` using its trusted client address; Crystal only reads it from a loopback peer. Sensitive responses are not cached or indexed. Scripts are self-hosted under a CSP without inline script permission. Query **values** are redacted before storage, broadcast and export. IP addresses, path segments, query keys, user agents and error details may still be personal/sensitive data. No persistent event history or external enrichment is enabled.
 
-### 🔍 Interactive IP Intelligence & Inspector Modal
-- Click **any IP** in the stream, rankings, or threat feed to open a cyberpunk inspection modal:
-  - Total requests, error rate percentage, threat count, and max threat score.
-  - Interactive timeline of recently accessed endpoints.
-  - List of User-Agent strings used by the IP (detects spoofing / tool rotation).
-  - One-click links to external intelligence: **AbuseIPDB**, **IPInfo**, and quick-filter feed by this IP.
-- Dedicated REST endpoint: `GET /api/ip/:ip`.
+Buffers retain 1,000 requests, 200 signatures and 100 server errors. At most 1,024 LRU IP profiles retain 10 paths and 16 user agents each. There are at most eight concurrent viewers, 32 queued outgoing messages per viewer, a 4 KiB incoming message limit and a bounded 512-record ingestion queue. Restarts clear in-memory data and sessions; startup seeds recent log history without inventing live bursts or escalating the current alert window.
 
-### ⏱️ Time Machine & History Replay
-- Memory ring buffer increased to **1,000 events** (< 15MB RAM).
-- Frontend timeline scrubber slider allows operators to step back in time.
-- **Replay mode:** Plays back captured events sequentially at 10x speed to re-evaluate how an attack or traffic spike unfolded.
+See the [audit](docs/SECURITY-AUDIT.md), [roadmap](docs/ROADMAP.md), [operations and rollback guide](docs/OPERATIONS.md), and [incident runbook](docs/INCIDENT-RESPONSE.md).
 
-### 📝 Automated Incident Report Generator
-- Single-click **"Generate Report"** compiles a Markdown security post-mortem report directly from the Crystal engine:
-  - Executive summary (processed requests, unique IPs, hostile IPs).
-  - Breakdown of detected attack signatures.
-  - Ranked list of top attacking IPs with timestamps and threat tags.
-  - Ready to copy to clipboard or download as `.md` for post-mortems and incident response tickets.
-- Dedicated endpoint: `GET /api/report`.
+## Development and verification
 
-### 🎨 Themes & Cyberpunk Audio Soundscape
-- **3 Built-in Themes:**
-  1. *Cyberpunk Neon* (Neon violet & cyan glassmorphism)
-  2. *Matrix Terminal* (Phosphor green `#00ff66` on pure black `#050805`)
-  3. *Nordic Midnight* (Arctic icy blue `#38bdf8` on deep navy `#0b1120`)
-- **Web Audio API Synth:** Zero external MP3/WAV files. Real-time synthesizer plays distinct audio cues:
-  - Discrete blip on 2xx requests
-  - Warning chime on 4xx/5xx errors
-  - Red alert klaxon when a critical threat is intercepted or DEFCON drops to Level 1–2!
+Requires Crystal 1.18.2+, Shards, Python 3 and Node 24 for development checks. Production is a compiled Crystal binary with static assets; Node is not a runtime dependency.
 
----
-
-## Security Hardening
-- **CSP Compliant (Self-Hosted):** Chart.js vendored locally (`/public/vendor/chart.umd.min.js`), completely satisfying strict Nginx CSP (`script-src 'self'`).
-- **Rate-Limited Authentication:** In-memory sliding window rate limiter on `POST /login` (max 5 failed attempts per 10 minutes with cooldown).
-- **Secure Encrypted Sessions:** 256-bit cryptographically secure random tokens with 24-hour TTL, automatic background pruning, `SameSite=Strict`, `HttpOnly`, and `Secure` cookie attributes.
-- **Origin Validation:** Cross-Site WebSocket Hijacking (CSWSH) protection.
-- **Loopback Binding:** Kemal listens only on `127.0.0.1:8070` behind Nginx.
-- **Isolated Systemd Service:** Sandboxed under `ProtectSystem=strict`, `NoNewPrivileges=yes`, `PrivateTmp=yes`, `MemoryMax=128M`.
-
----
-
-## Test Suite & CI
-
-Run unit tests locally:
 ```bash
 cd traffic-analyzer
+shards install --production
+npm ci --ignore-scripts
 crystal spec
+npm test
+npm run check
+mkdir -p bin
+crystal build src/analyzer.cr --release --no-debug -o bin/analyzer
+npx playwright install chromium
+cd ..
+python3 scripts/verify.py --binary traffic-analyzer/bin/analyzer --browser
 ```
-All 14 unit specs validate log parsing, threat signatures, velocity tracking, DEFCON calculations, session managers, and ring buffers in < 5ms!
 
-Automated GitHub Actions workflow: [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+The verification runner starts an isolated loopback server with synthetic documentation-range IPs, temporary log files and public fixture credentials. It tests authentication, origin checks, session cookies, body limits, viewer/message limits, credential redaction, live log tailing, logout revocation, browser interactions and all six panels at 320/390/768/1440 px. It never reads production credentials or writes production logs. Screenshots use synthetic data and are written to `/tmp/crystal-qa` by default.
+
+For manual local development, explicitly export the configuration in [`.env.example`](traffic-analyzer/.env.example) using a real bcrypt hash, set `APP_ORIGIN=http://127.0.0.1:8070`, and run the binary from `traffic-analyzer`. Environment files are not loaded automatically. Secure cookies require an HTTPS deployment; the browser test uses Chromium's loopback exception.
+
+## Deployment and CI
+
+The dedicated systemd service reads a release under `.releases/current`, rather than serving mutable checkout files. `scripts/deploy.sh` installs locked shards, runs specs and JavaScript logic tests, builds a release, validates real HTTP/WebSocket behavior, then atomically changes the release symlink and restarts the service. Failure restores the previous release. See [operations](docs/OPERATIONS.md) for the one-time service/proxy setup.
+
+GitHub Actions runs formatting, Crystal specs, JS checks, a release build and full browser regressions. Actions are pinned to commit hashes with read-only repository permissions. Dependabot covers GitHub Actions and the browser-test dependency; review Crystal/Kemal releases separately.
+
+The operator interface is intentionally `noindex`. Public acquisition/SEO should use a separate marketing or synthetic demo surface, never real server telemetry.

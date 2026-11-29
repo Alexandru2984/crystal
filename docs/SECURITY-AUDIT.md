@@ -41,3 +41,14 @@ Verdict at baseline: **mitigate before deploying new functionality**. This is a 
 The baseline Kemal 1.11.0 predates published fixes for HEAD/filter authorization bypass, range amplification and rejected-upgrade handling, plus later route-boundary and router WebSocket authorization fixes. Upgraded to the published **1.15.0** tag and locked dependencies. Source: [official Kemal advisories](https://github.com/kemalcr/kemal/security/advisories), [1.15.0 changelog](https://github.com/kemalcr/kemal/blob/v1.15.0/CHANGELOG.md). Affected code paths vary; this review did not attempt to exploit those issues on production.
 
 The browser regression also caught `Referrer-Policy: no-referrer` making form POST Origin opaque in Chromium. Policy is now `same-origin`: same-origin form submissions retain a verifiable origin, external navigations receive no referrer. Write requests still reject absent, null and foreign origins. Rejected upgrades close their connection. Login only accepts URL-encoded forms; the app has no upload surface. Report fields escape HTML and Markdown delimiters.
+
+
+## Operational delivery finding
+
+S13 — **High operational risk:** the host webhook pulled source and restarted the previously compiled binary. Runtime HTML/static files were read directly from the mutable Git checkout, allowing mixed frontend/backend versions during builds or pulls. The release workflow now builds/tests before selecting an immutable commit directory, switches a symlink atomically, verifies liveness and restores the prior release on failure. The dedicated unit reads that release; only the Crystal webhook path invokes the new preparation script.
+
+## Verification and residual scope
+
+The upgraded implementation has parser/security specs, JavaScript logic regressions, an isolated HTTP/WebSocket runner and real Chromium interaction/layout checks. Private responses are no-store/noindex; the operator frontend has no analytics script. Event state, profiles, login identities, sessions, client queues and socket messages have explicit bounds. The eight-viewer cap and bounded ingestion queue are sized conservatively for this service's existing 128 MiB sandbox, not a benchmark guarantee.
+
+Remaining work is explicit: this is a single-admin, in-memory, heuristic observer, without MFA/SSO, a durable security audit stream, server-side paging/notifications, long-term history or host-wide penetration testing. Query values are redacted, but arbitrary path segments and log text cannot be guaranteed free of sensitive data. Rate limits trade distributed login availability against bounded bcrypt work. The installed Crystal 1.18.2 toolchain remains unchanged for other VPS projects; toolchain upgrades should be tested separately. Contract/regulatory status and real incident exercises are not established by code changes.
