@@ -30,8 +30,7 @@
   <!-- Local Self-Hosted Chart.js (100% CSP Compliant) -->
   <script src="/vendor/chart.umd.min.js"></script>
 
-  <!-- Umami Analytics -->
-  <script defer src="https://analytics.micutu.com/script.js" data-website-id="f92354ea-58ac-4a94-8d0f-24d35d8634ea"></script>
+
 </head>
 <body>
   <div class="app-wrapper">
@@ -141,7 +140,7 @@
             </svg>
           </button>
 
-          <a href="/logout" class="btn btn-outline" title="Sign Out">Logout</a>
+          <form action="/logout" method="post"><button class="btn btn-outline" type="submit">Sign out</button></form>
         </div>
       </div>
     </header>

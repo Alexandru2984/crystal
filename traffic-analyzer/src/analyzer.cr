@@ -4,6 +4,7 @@ require "socket"
 require "crypto/bcrypt/password"
 require "random/secure"
 require "uri"
+require "./security"
 
 # --- Models & Parsers ---
 
@@ -19,7 +20,7 @@ struct ThreatEvaluation
     @is_threat : Bool = false,
     @score : Int32 = 0,
     @tag : String? = nil,
-    @reason : String? = nil
+    @reason : String? = nil,
   )
   end
 end
@@ -53,7 +54,7 @@ struct AccessEvent
     @is_bot : Bool,
     @threat_score : Int32 = 0,
     @threat_tag : String? = nil,
-    @threat_reason : String? = nil
+    @threat_reason : String? = nil,
   )
   end
 end
@@ -81,7 +82,7 @@ struct ThreatEvent
     @score : Int32,
     @tag : String,
     @reason : String,
-    @user_agent : String
+    @user_agent : String,
   )
   end
 end
@@ -101,7 +102,7 @@ struct ErrorEvent
     @level : String,
     @message : String,
     @client : String? = nil,
-    @server : String? = nil
+    @server : String? = nil,
   )
   end
 end
@@ -130,7 +131,7 @@ struct IpProfile
     @user_agents : Array(String),
     @first_seen : String,
     @last_seen : String,
-    @threat_tags : Array(String)
+    @threat_tags : Array(String),
   )
   end
 end
@@ -138,9 +139,9 @@ end
 # --- Threat Engine (Mini-IDS / WAF in Crystal) ---
 
 module ThreatEngine
-  SQLI_REGEX = /(?:union\s+select|'\s*or\s+['"\d\w]+|\b(?:select|insert|update|delete|drop|alter)\b\s+.*\b(?:from|into|table|database)\b|information_schema|sleep\(\s*\d+\s*\)|benchmark\(\s*\d+\s*,|--\s*$|\/\*.*\*\/)/i
-  TRAVERSAL_REGEX = /(?:\.\.\/|\.\.\\|%2e%2e%2f|%2e%2e\/|\.\.%2f|\/etc\/(?:passwd|shadow|hosts)|(?:win|boot)\.ini|windows\/system32)/i
-  SENSITIVE_PROBE_REGEX = /(?:\/\.env(?:\.[\w.-]+)?|\/\.git\/|\/\.aws\/|wp-config\.php|wp-login\.php|xmlrpc\.php|phpmyadmin|id_rsa|\/actuator\/|\/telescope\/|\/solr\/|\/cgi-bin\/|\/\.well-known\/pki-validation|\.bak$|\.sql$|\.swp$)/i
+  SQLI_REGEX              = /(?:union\s+select|'\s*or\s+['"\d\w]+|\b(?:select|insert|update|delete|drop|alter)\b\s+.*\b(?:from|into|table|database)\b|information_schema|sleep\(\s*\d+\s*\)|benchmark\(\s*\d+\s*,|--\s*$|\/\*.*\*\/)/i
+  TRAVERSAL_REGEX         = /(?:\.\.\/|\.\.\\|%2e%2e%2f|%2e%2e\/|\.\.%2f|\/etc\/(?:passwd|shadow|hosts)|(?:win|boot)\.ini|windows\/system32)/i
+  SENSITIVE_PROBE_REGEX   = /(?:\/\.env(?:\.[\w.-]+)?|\/\.git\/|\/\.aws\/|wp-config\.php|wp-login\.php|xmlrpc\.php|phpmyadmin|id_rsa|\/actuator\/|\/telescope\/|\/solr\/|\/cgi-bin\/|\/\.well-known\/pki-validation|\.bak$|\.sql$|\.swp$)/i
   COMMAND_INJECTION_REGEX = /(?:;\s*(?:cat|ls|id|whoami|curl|wget|bash|sh|nc|python|perl)\b|\|\s*(?:cat|id|whoami|bash|sh)\b|\$\((?:whoami|id|cat)\b|`\s*(?:whoami|id)\s*`)/i
 
   def self.evaluate(path : String, user_agent : String, is_burst : Bool) : ThreatEvaluation
@@ -184,7 +185,7 @@ end
 
 class VelocityTracker
   BURST_THRESHOLD = 25
-  WINDOW = 5.seconds
+  WINDOW          = 5.seconds
 
   def initialize
     @ip_timestamps = Hash(String, Array(Time)).new
@@ -251,16 +252,16 @@ class DefconMonitor
     @threat_count_last_min = @threat_timestamps.size
 
     @current_level = if recent_score >= 90 || @threat_count_last_min >= 25
-      1
-    elsif recent_score >= 70 || @threat_count_last_min >= 10
-      2
-    elsif @threat_count_last_min >= 4
-      3
-    elsif @threat_count_last_min >= 1
-      4
-    else
-      5
-    end
+                       1
+                     elsif recent_score >= 70 || @threat_count_last_min >= 10
+                       2
+                     elsif @threat_count_last_min >= 4
+                       3
+                     elsif @threat_count_last_min >= 1
+                       4
+                     else
+                       5
+                     end
   end
 end
 
@@ -384,17 +385,18 @@ IP_PROFILE_MANAGER = IpProfileManager.new
 
 module LogParser
   ACCESS_REGEX = /^(\S+) \S+ \S+ \[([^\]]+)\] "(?:([A-Z]+) (\S+)(?: [^"]*)?|([^"]*))" (\d+) (\d+) "(.*?)" "(.*?)"$/
-  ERROR_REGEX = /^(\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}) \[(\w+)\] (?:\d+#\d+: \*\d+ )?(.*)$/
+  ERROR_REGEX  = /^(\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}) \[(\w+)\] (?:\d+#\d+: \*\d+ )?(.*)$/
   CLIENT_REGEX = /client:\s*([0-9a-fA-F:.]+)/
   SERVER_REGEX = /server:\s*([a-zA-Z0-9.-]+)/
 
   BOT_PATTERNS = [
     "bot", "crawler", "spider", "slurp", "googlebot", "bingbot", "yandex",
     "duckduckgo", "baidu", "semrush", "ahrefs", "curl", "wget", "python",
-    "nmap", "sqlmap", "nikto", "masscan", "censys", "zgrab"
+    "nmap", "sqlmap", "nikto", "masscan", "censys", "zgrab",
   ]
 
   def self.parse_access(line : String) : AccessEvent?
+    return nil if line.bytesize > 16_384 || !line.valid_encoding?
     if m = ACCESS_REGEX.match(line)
       method = m[3]? || "GET"
       path = m[4]? || (m[5]?.presence || "/")
@@ -402,13 +404,16 @@ module LogParser
       bytes = m[7].to_i64? || 0_i64
       referer = m[8]
       ua = m[9]
-      
+
       ua_lower = ua.downcase
       is_bot = BOT_PATTERNS.any? { |p| ua_lower.includes?(p) }
 
       is_burst, _ = VELOCITY_TRACKER.record(m[1])
       threat = ThreatEngine.evaluate(path, ua, is_burst)
 
+      path = TelemetryPrivacy.url(path)
+      referer = TelemetryPrivacy.url(referer)
+      ua = TelemetryPrivacy.error(ua)[0, 512]
       IP_PROFILE_MANAGER.record(m[1], path, status, ua, threat)
 
       AccessEvent.new(
@@ -434,12 +439,12 @@ module LogParser
     if m = ERROR_REGEX.match(line)
       time_str = m[1]
       level = m[2]
-      detail = m[3]
+      detail = TelemetryPrivacy.error(m[3])
       client = CLIENT_REGEX.match(detail).try &.[1]?
       server = SERVER_REGEX.match(detail).try &.[1]?
       ErrorEvent.new(time: time_str, level: level, message: detail, client: client, server: server)
     else
-      ErrorEvent.new(time: Time.utc.to_s, level: "error", message: line)
+      ErrorEvent.new(time: Time.utc.to_s, level: "error", message: TelemetryPrivacy.error(line))
     end
   end
 end
@@ -472,18 +477,18 @@ end
 
 ACCESS_BUFFER = RingBuffer(AccessEvent).new(1000)
 THREAT_BUFFER = RingBuffer(ThreatEvent).new(200)
-ERROR_BUFFER = RingBuffer(ErrorEvent).new(100)
+ERROR_BUFFER  = RingBuffer(ErrorEvent).new(100)
 
 # --- Rate Limiter for Login Protection ---
 
 class RateLimiter
   record Attempt, count : Int32, first_attempt : Time, blocked_until : Time?
 
-  MAX_ATTEMPTS = 5
-  WINDOW = 10.minutes
+  MAX_ATTEMPTS     = 5
+  WINDOW           = 10.minutes
   LOCKOUT_DURATION = 5.minutes
 
-  def initialize
+  def initialize(@max_attempts = MAX_ATTEMPTS, @window = WINDOW, @lockout = LOCKOUT_DURATION)
     @attempts = Hash(String, Attempt).new
     @mutex = Mutex.new
   end
@@ -500,11 +505,12 @@ class RateLimiter
             @attempts[ip] = Attempt.new(count: 0, first_attempt: now, blocked_until: nil)
             return {false, 0}
           end
-        elsif (now - att.first_attempt) > WINDOW
+        elsif (now - att.first_attempt) > @window
           @attempts[ip] = Attempt.new(count: 0, first_attempt: now, blocked_until: nil)
           return {false, 0}
         end
       end
+      return {true, 60} if !@attempts.has_key?(ip) && @attempts.size >= 4096
       {false, 0}
     end
   end
@@ -512,12 +518,13 @@ class RateLimiter
   def record_failure(ip : String)
     now = Time.utc
     @mutex.synchronize do
+      return if !@attempts.has_key?(ip) && @attempts.size >= 4096
       att = @attempts[ip]?
-      if att.nil? || ((now - att.first_attempt) > WINDOW)
+      if att.nil? || ((now - att.first_attempt) > @window)
         @attempts[ip] = Attempt.new(count: 1, first_attempt: now, blocked_until: nil)
       else
         new_count = att.count + 1
-        blocked = new_count >= MAX_ATTEMPTS ? (now + LOCKOUT_DURATION) : nil
+        blocked = new_count >= @max_attempts ? (now + @lockout) : nil
         @attempts[ip] = Attempt.new(count: new_count, first_attempt: att.first_attempt, blocked_until: blocked)
       end
     end
@@ -534,7 +541,7 @@ class RateLimiter
         if blocked = att.blocked_until
           now >= blocked
         else
-          (now - att.first_attempt) > WINDOW
+          (now - att.first_attempt) > @window
         end
       end
     end
@@ -542,6 +549,7 @@ class RateLimiter
 end
 
 RATE_LIMITER = RateLimiter.new
+LOGIN_BUDGET = RateLimiter.new(max_attempts: 30, window: 1.minute, lockout: 1.minute)
 
 # --- Session Manager with TTL ---
 
@@ -550,14 +558,14 @@ class SessionManager
 
   SESSION_TTL = 24.hours
 
-  def initialize
+  def initialize(@ttl = SESSION_TTL, @idle_ttl = 1.hour, @clock : Proc(Time) = -> { Time.utc })
     @sessions = Hash(String, Session).new
     @mutex = Mutex.new
   end
 
   def create(username : String, ip : String, user_agent : String) : String
     token = Random::Secure.hex(32)
-    now = Time.utc
+    now = @clock.call
     session = Session.new(
       token: token,
       username: username,
@@ -566,16 +574,19 @@ class SessionManager
       user_agent: user_agent,
       last_seen: now
     )
-    @mutex.synchronize { @sessions[token] = session }
+    @mutex.synchronize do
+      @sessions.delete(@sessions.keys.first) if @sessions.size >= 128
+      @sessions[token] = session
+    end
     token
   end
 
-  def valid?(token : String?) : Bool
+  def valid?(token : String?, touch : Bool = true) : Bool
     return false if token.nil? || token.empty?
-    now = Time.utc
+    now = @clock.call
     @mutex.synchronize do
       if session = @sessions[token]?
-        if (now - session.created_at) > SESSION_TTL
+        if (now - session.created_at) > @ttl || (now - session.last_seen) > @idle_ttl
           @sessions.delete(token)
           false
         else
@@ -585,7 +596,7 @@ class SessionManager
             created_at: session.created_at,
             ip: session.ip,
             user_agent: session.user_agent,
-            last_seen: now
+            last_seen: touch ? now : session.last_seen
           )
           true
         end
@@ -601,9 +612,9 @@ class SessionManager
   end
 
   def prune_expired
-    now = Time.utc
+    now = @clock.call
     @mutex.synchronize do
-      @sessions.reject! { |_, sess| (now - sess.created_at) > SESSION_TTL }
+      @sessions.reject! { |_, sess| (now - sess.created_at) > @ttl || (now - sess.last_seen) > @idle_ttl }
     end
   end
 end
@@ -654,25 +665,7 @@ def app_log(msg : String)
 end
 
 def client_ip(env : HTTP::Server::Context) : String
-  if cf_ip = env.request.headers["CF-Connecting-IP"]?
-    return cf_ip.strip unless cf_ip.empty?
-  end
-  if xff = env.request.headers["X-Forwarded-For"]?
-    first = xff.split(',').first?.try(&.strip)
-    return first if first && !first.empty?
-  end
-  if x_real = env.request.headers["X-Real-IP"]?
-    return x_real.strip unless x_real.empty?
-  end
-  if remote = env.request.remote_address
-    case remote
-    when Socket::IPAddress
-      return remote.address
-    else
-      return remote.to_s.split(':').first? || "127.0.0.1"
-    end
-  end
-  "127.0.0.1"
+  SecurityPolicy.client_ip(env.request)
 end
 
 # --- Concurrency Pipeline: CSP Channels in Crystal ---
@@ -805,11 +798,11 @@ spawn do
     # Regular DEFCON tick & Heartbeat to keep Cloudflare tunnels and browser sockets active
     current_defcon = DEFCON_MONITOR.tick
     payload = {
-      type: "heartbeat",
-      timestamp: Time.utc.to_unix,
-      viewers: WS_HUB.size,
-      defcon: current_defcon,
-      threats_last_min: DEFCON_MONITOR.threat_count_last_min
+      type:             "heartbeat",
+      timestamp:        Time.utc.to_unix,
+      viewers:          WS_HUB.size,
+      defcon:           current_defcon,
+      threats_last_min: DEFCON_MONITOR.threat_count_last_min,
     }.to_json
     WS_HUB.broadcast(payload)
   end
@@ -830,67 +823,28 @@ Kemal.config.env = "production"
 Kemal.config.public_folder = "./public"
 Kemal.config.host_binding = "127.0.0.1"
 
-Kemal.config.websocket_allowed_origins = [
-  "crystal.micutu.com",
-  "https://crystal.micutu.com",
-  "http://127.0.0.1:8070",
-  "127.0.0.1:8070",
-  "localhost:8070",
-  "localhost"
-]
+Kemal.config.websocket_allowed_origins = [SecurityPolicy::ORIGIN]
 
-# --- Authentication Filter ---
-
-PUBLIC_STATIC_PREFIXES = [
-  "/login",
-  "/health",
-  "/style.css",
-  "/app.js",
-  "/vendor/",
-  "/favicon.svg",
-  "/favicon.ico",
-  "/manifest.json"
-]
-
-before_all do |env|
-  path = env.request.path
-  
-  is_public = PUBLIC_STATIC_PREFIXES.any? { |prefix| path == prefix || path.starts_with?(prefix) }
-
-  unless is_public
-    cookie = env.request.cookies["auth"]?
-    authenticated = cookie ? SESSION_MANAGER.valid?(cookie.value) : false
-
-    unless authenticated
-      if path == "/live"
-        halt env, status_code: 403, response: "Forbidden"
-      elsif path.starts_with?("/api/")
-        halt env, status_code: 401, response: %{{"error":"Unauthorized"}}
-      else
-        env.redirect "/login"
-        halt env, status_code: 302, response: ""
-      end
-    end
-  end
-end
+# Enforce policy before static files, route matching and upgrades.
+Kemal.config.add_handler(SecurityHandler.new, 0)
+Kemal.config.powered_by_header = false
+Kemal.config.max_request_body_size = 4096
+Kemal.config.max_multipart_form_field_size = 4096
 
 # --- HTTP Routes ---
 
+get "/robots.txt" do |env|
+  env.response.content_type = "text/plain"
+  "User-agent: *\nDisallow: /\n"
+end
+
 get "/health" do |env|
   env.response.content_type = "application/json"
-  {
-    status: "ok",
-    service: "crystal-traffic-analyzer",
-    active_viewers: WS_HUB.size,
-    defcon: DEFCON_MONITOR.current_level,
-    buffered_access_events: ACCESS_BUFFER.size,
-    buffered_threat_events: THREAT_BUFFER.size,
-    timestamp: Time.utc.to_unix
-  }.to_json
+  {status: "ok"}.to_json
 end
 
 get "/login" do |env|
-  cookie = env.request.cookies["auth"]?
+  cookie = env.request.cookies[SecurityPolicy::COOKIE]?
   if cookie && SESSION_MANAGER.valid?(cookie.value)
     env.redirect "/"
     next ""
@@ -907,22 +861,29 @@ post "/login" do |env|
   if blocked
     app_log "Login blocked for IP #{ip} (cooldown remaining: #{remaining}s)"
     env.response.status_code = 429
+    env.response.headers["Retry-After"] = remaining.to_s
     env.response.content_type = "text/html; charset=utf-8"
     msg = "Too many failed attempts. Try again in #{remaining} seconds."
     next File.read("./src/login.html")
-        .sub(%{<div class="error-msg" id="error-msg">Invalid username or password.</div>},
-             %{<div class="error-msg" id="error-msg" style="display:block;">#{msg}</div>})
+      .sub(%{<div class="error-msg" id="error-msg">Invalid username or password.</div>},
+        %{<div class="error-msg" id="error-msg" style="display:block;">#{msg}</div>})
   end
 
+  global_blocked, global_retry = LOGIN_BUDGET.check("login")
+  if global_blocked
+    env.response.headers["Retry-After"] = global_retry.to_s
+    halt env, status_code: 429, response: "Login temporarily rate limited"
+  end
+  LOGIN_BUDGET.record_failure("login")
   username = env.params.body["username"]?
   password = env.params.body["password"]?
-  user_agent = env.request.headers["User-Agent"]? || "Unknown"
+  user_agent = (env.request.headers["User-Agent"]? || "Unknown")[0, 512]
 
   admin_user = ENV["ADMIN_USER"]?
   admin_hash = ENV["ADMIN_PASS_HASH"]?
   authenticated = false
 
-  if admin_user && admin_hash && username == admin_user && (pw = password)
+  if admin_user && admin_hash && username == admin_user && (pw = password) && pw.bytesize <= 72 && pw.bytesize > 0
     begin
       authenticated = Crypto::Bcrypt::Password.new(admin_hash).verify(pw)
     rescue
@@ -933,25 +894,25 @@ post "/login" do |env|
   if authenticated
     RATE_LIMITER.record_success(ip)
     token = SESSION_MANAGER.create(username.to_s, ip, user_agent)
-    env.response.cookies << HTTP::Cookie.new("auth", token, path: "/", http_only: true, secure: true, extension: "SameSite=Strict")
-    app_log "Login success for #{username} from IP #{ip}."
+    env.response.cookies << HTTP::Cookie.new(SecurityPolicy::COOKIE, token, path: "/", http_only: true, secure: true, extension: "SameSite=Strict")
+    app_log "auth_success ip=#{ip}"
     env.redirect "/"
   else
     RATE_LIMITER.record_failure(ip)
-    app_log "Login failed for username '#{username}' from IP #{ip}."
+    app_log "auth_failure ip=#{ip}"
     env.response.status_code = 401
     env.response.content_type = "text/html; charset=utf-8"
     File.read("./src/login.html")
-        .sub(%{<div class="error-msg" id="error-msg">},
-             %{<div class="error-msg" id="error-msg" style="display:block;">})
+      .sub(%{<div class="error-msg" id="error-msg">},
+        %{<div class="error-msg" id="error-msg" style="display:block;">})
   end
 end
 
-get "/logout" do |env|
-  if cookie = env.request.cookies["auth"]?
+post "/logout" do |env|
+  if cookie = env.request.cookies[SecurityPolicy::COOKIE]?
     SESSION_MANAGER.destroy(cookie.value)
   end
-  env.response.cookies << HTTP::Cookie.new("auth", "", path: "/", http_only: true, secure: true, extension: "SameSite=Strict", expires: Time.utc(1970, 1, 1))
+  env.response.cookies << HTTP::Cookie.new(SecurityPolicy::COOKIE, "", path: "/", http_only: true, secure: true, extension: "SameSite=Strict", expires: Time.utc(1970, 1, 1))
   env.redirect "/login"
 end
 
@@ -960,6 +921,9 @@ end
 get "/api/ip/:ip" do |env|
   env.response.content_type = "application/json"
   target_ip = env.params.url["ip"]
+  unless Socket::IPAddress.valid?(target_ip)
+    halt env, status_code: 400, response: ({error: "Invalid IP address"}.to_json)
+  end
   if profile = IP_PROFILE_MANAGER.get_profile(target_ip)
     profile.to_json
   else
@@ -971,10 +935,10 @@ end
 get "/api/threats" do |env|
   env.response.content_type = "application/json"
   {
-    defcon: DEFCON_MONITOR.current_level,
+    defcon:              DEFCON_MONITOR.current_level,
     threats_last_minute: DEFCON_MONITOR.threat_count_last_min,
-    threats: THREAT_BUFFER.all,
-    top_attackers: IP_PROFILE_MANAGER.all_attackers(20)
+    threats:             THREAT_BUFFER.all,
+    top_attackers:       IP_PROFILE_MANAGER.all_attackers(20),
   }.to_json
 end
 
@@ -1020,19 +984,30 @@ get "/api/report" do |env|
   end
 end
 
-ws "/live" do |socket|
+ws "/live" do |socket, env|
   WS_HUB.add(socket)
-  
+  token = env.request.cookies[SecurityPolicy::COOKIE]?.try(&.value)
+  spawn do
+    until socket.closed?
+      sleep 5.seconds
+      unless SESSION_MANAGER.valid?(token, touch: false)
+        socket.close(4001, "Session expired")
+        WS_HUB.remove(socket)
+        break
+      end
+    end
+  end
+
   initial_payload = {
-    type: "init",
-    access_history: ACCESS_BUFFER.all,
-    threat_history: THREAT_BUFFER.all,
-    error_history: ERROR_BUFFER.all,
-    viewers: WS_HUB.size,
-    defcon: DEFCON_MONITOR.current_level,
-    threats_last_min: DEFCON_MONITOR.threat_count_last_min
+    type:             "init",
+    access_history:   ACCESS_BUFFER.all,
+    threat_history:   THREAT_BUFFER.all,
+    error_history:    ERROR_BUFFER.all,
+    viewers:          WS_HUB.size,
+    defcon:           DEFCON_MONITOR.current_level,
+    threats_last_min: DEFCON_MONITOR.threat_count_last_min,
   }.to_json
-  
+
   begin
     socket.send(initial_payload)
   rescue
