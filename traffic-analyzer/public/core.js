@@ -2,10 +2,25 @@
   'use strict';
   const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   function timestamp(value) {
-    const m = /^(\d{2})\/([A-Za-z]{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2})(\d{2})$/.exec(value || '');
-    if (!m) return Date.parse(value) || 0;
-    const offset = (Number(m[8]) * 60 + Number(m[9])) * (m[7] === '+' ? 1 : -1);
-    return Date.UTC(+m[3], months.indexOf(m[2]), +m[1], +m[4], +m[5], +m[6]) - offset * 60000;
+    if (typeof value !== 'string') return 0;
+    const nginx = /^(\d{2})\/([A-Za-z]{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2})(\d{2})$/.exec(value);
+    const iso = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+    if (!nginx && !iso) return 0;
+    const year = Number(nginx ? nginx[3] : iso[1]);
+    const month = nginx ? months.indexOf(nginx[2]) : Number(iso[2]) - 1;
+    const day = Number(nginx ? nginx[1] : iso[3]);
+    const hour = Number((nginx || iso)[4]);
+    const minute = Number((nginx || iso)[5]);
+    const second = Number((nginx || iso)[6]);
+    const millis = iso ? Number((iso[7] || '').padEnd(3, '0').slice(0, 3)) : 0;
+    const zone = nginx ? nginx[7] + nginx[8] + ':' + nginx[9] : iso[8];
+    const zoneHour = zone === 'Z' ? 0 : Number(zone.slice(1, 3));
+    const zoneMinute = zone === 'Z' ? 0 : Number(zone.slice(4, 6));
+    if (month < 0 || month > 11 || zoneHour > 23 || zoneMinute > 59) return 0;
+    const local = new Date(Date.UTC(year, month, day, hour, minute, second, millis));
+    if (local.getUTCFullYear() !== year || local.getUTCMonth() !== month || local.getUTCDate() !== day || local.getUTCHours() !== hour || local.getUTCMinutes() !== minute || local.getUTCSeconds() !== second) return 0;
+    const offset = (zoneHour * 60 + zoneMinute) * (zone[0] === '-' ? -1 : 1);
+    return local.getTime() - offset * 60000;
   }
   function matches(event, filters = {}, now = Date.now()) {
     const score = Number(event.threat_score || 0);
@@ -78,7 +93,122 @@
     const fields = ['time','method','status','path','ip','bytes','is_bot','threat_score','threat_tag','user_agent','referer'];
     return [fields.map(csvCell).join(','), ...events.map(e => fields.map(f => csvCell(e[f])).join(','))].join('\r\n');
   }
-  const core = {timestamp, matches, summary, endpoints, csvCell, csv};
+  const INCIDENT_LIMIT = 50;
+  const TRIAGE_STATES = ['new', 'investigating', 'resolved'];
+  const SIGNATURES = new Set(['SQLi', 'Command Injection', 'Path Traversal', 'Sensitive Probe', 'Velocity Burst', 'Scanner Tool']);
+  const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
+  function signature(value) { return SIGNATURES.has(value) ? value : 'Unclassified signature'; }
+  function method(value) { return METHODS.has(value) ? value : 'OTHER'; }
+  function score(value) { return Math.min(100, Math.max(0, Number(value) || 0)); }
+
+  // Correlation is bounded by the same retained sample as the request stream.
+  // A five-minute inactivity gap starts a new cluster; clean 4xx are not incidents.
+  function incidents(events) {
+    const candidates = [];
+    let undated = 0;
+    for (const event of events.slice(0, 1000)) {
+      const kind = score(event.threat_score) > 0 ? 'security' : Number(event.status) >= 500 ? 'availability' : null;
+      if (!kind) continue;
+      const at = timestamp(event.time);
+      if (!at) { undated++; continue; }
+      const subject = kind === 'security' ? String(event.ip || 'Unknown source') : String(event.path || '/').split('?')[0];
+      candidates.push({event, at, kind, subject});
+    }
+    candidates.sort((a, b) => a.at - b.at);
+    const open = new Map();
+    const groups = [];
+    for (const item of candidates) {
+      const key = JSON.stringify([item.kind, item.subject]);
+      let group = open.get(key);
+      if (!group || item.at - group.lastSeen > 300000) {
+        group = {id: JSON.stringify([item.kind, item.subject, item.at]), kind: item.kind, subject: item.subject, firstSeen: item.at, lastSeen: item.at, maxScore: 0, errorCount: 0, events: [], tags: new Set()};
+        groups.push(group); open.set(key, group);
+      }
+      group.lastSeen = item.at;
+      group.maxScore = Math.max(group.maxScore, score(item.event.threat_score));
+      group.errorCount += Number(item.event.status) >= 400 ? 1 : 0;
+      group.events.push(item.event);
+      if (score(item.event.threat_score)) group.tags.add(signature(item.event.threat_tag));
+    }
+    const weights = {critical: 3, high: 2, medium: 1};
+    for (const group of groups) {
+      group.tags = [...group.tags].sort();
+      group.severity = group.maxScore >= 90 ? 'critical' : group.maxScore >= 70 || group.events.length >= 10 ? 'high' : 'medium';
+    }
+    groups.sort((a, b) => weights[b.severity] - weights[a.severity] || b.lastSeen - a.lastSeen || b.events.length - a.events.length || a.id.localeCompare(b.id));
+    return {items: groups.slice(0, INCIDENT_LIMIT), total: groups.length, undated};
+  }
+
+  function incidentBundle(incident, options = {}) {
+    const events = incident.events.slice(0, 1000);
+    const duration = Math.max(0, Math.floor((incident.lastSeen - incident.firstSeen) / 1000));
+    const interval = Math.max(1, Math.ceil((duration + 1) / 60));
+    const timeline = new Map();
+    const statuses = {'1xx': 0, '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0};
+    const methods = {};
+    for (const event of events) {
+      const status = Number(event.status);
+      const category = Math.floor(status / 100) + 'xx';
+      if (Object.hasOwn(statuses, category)) statuses[category]++;
+      const name = method(event.method);
+      methods[name] = (methods[name] || 0) + 1;
+      const offset = Math.max(0, Math.floor((timestamp(event.time) - incident.firstSeen) / 1000));
+      const start = Math.floor(offset / interval) * interval;
+      const bucket = timeline.get(start) || {offset_seconds: start, requests: 0, errors: 0};
+      bucket.requests++; bucket.errors += status >= 400 ? 1 : 0; timeline.set(start, bucket);
+    }
+    const bundle = {
+      schema_version: 1,
+      format: options.privateDetails ? 'crystal-private-incident' : 'crystal-incident-summary',
+      scope: 'Filtered, retained request sample. Heuristic correlation does not confirm compromise or a successful attack.',
+      kind: incident.kind,
+      severity: incident.severity,
+      observed_requests: events.length,
+      error_requests: incident.errorCount,
+      max_signature_score: incident.maxScore,
+      duration_seconds: duration,
+      signatures: [...new Set(incident.tags.map(signature))],
+      status_counts: statuses,
+      method_counts: methods,
+      timeline_interval_seconds: interval,
+      relative_timeline: [...timeline.values()].sort((a, b) => a.offset_seconds - b.offset_seconds),
+      omitted_fields: ['IP addresses', 'URLs and query keys', 'absolute event times', 'user agents', 'referrers', 'operator notes', 'incident identifiers']
+    };
+    if (options.privateDetails) {
+      bundle.omitted_fields = ['user agents', 'referrers'];
+      bundle.private_details = {
+        subject: incident.subject,
+        first_seen: new Date(incident.firstSeen).toISOString(),
+        last_seen: new Date(incident.lastSeen).toISOString(),
+        triage: TRIAGE_STATES.includes(options.triage) ? options.triage : 'new',
+        notes: String(options.notes || '').slice(0, 1000),
+        evidence_limit: 100,
+        evidence_count: Math.min(events.length, 100),
+        // Retain the newest evidence from the frozen dialog snapshot.
+        events: events.slice(-100).map(event => Object.fromEntries(['time', 'ip', 'method', 'path', 'status', 'bytes', 'is_bot', 'threat_score', 'threat_tag', 'threat_reason'].map(key => [key, event[key] ?? null])))
+      };
+    }
+    return bundle;
+  }
+
+  function incidentMarkdown(incident) {
+    const data = incidentBundle(incident);
+    return [
+      '# Incident summary', '', data.scope, '',
+      '- Kind: ' + data.kind,
+      '- Severity: ' + data.severity,
+      '- Observed requests: ' + data.observed_requests,
+      '- Error requests: ' + data.error_requests,
+      '- Maximum signature score: ' + data.max_signature_score,
+      '- Duration: ' + data.duration_seconds + ' seconds',
+      '- Signatures: ' + (data.signatures.join(', ') || 'None'), '',
+      '## Relative activity', '', '| Seconds from first event | Requests | Errors |', '| --- | --- | --- |',
+      ...data.relative_timeline.map(bucket => '| ' + bucket.offset_seconds + ' | ' + bucket.requests + ' | ' + bucket.errors + ' |'), '',
+      'This summary omits IPs, URLs, query keys, absolute event times, user agents, referrers, notes and incident identifiers.', ''
+    ].join('\n');
+  }
+
+  const core = {timestamp, matches, summary, endpoints, csvCell, csv, incidents, incidentBundle, incidentMarkdown};
   if (typeof module === 'object' && module.exports) module.exports = core;
   else root.CrystalCore = Object.freeze(core);
 })(typeof window === 'object' ? window : globalThis);
