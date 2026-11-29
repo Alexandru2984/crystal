@@ -67,3 +67,8 @@ Use systemd state/restart count/memory, source health, freshness of live ingesti
 Track unexpected service restarts or sustained memory near 128 MiB with the host's monitoring. High-cardinality profiles are evicted instead of growing forever. Up to eight operator sockets are permitted; the ninth is refused. Slow clients lose their connection instead of blocking ingestion and resynchronize on reconnect. The browser renders at most 200 request rows, holds 1,000 events and queues at most 2,000 while paused; overflow causes a server resync.
 
 Health `/health` reports liveness only. `/api/overview` requires authentication and reports source readability, last parsed record and bounded retention. No durable audit sink, external pager, SSO/MFA, long-term history or backup of telemetry is configured. The frontend manifest does not provide offline caching; do not cache private telemetry in a service worker.
+
+
+## Cloudflare response transformations
+
+The dedicated vhost sends `Cache-Control: no-store, private, no-transform` and replaces the upstream Cache-Control header with that policy. Public-browser verification found Cloudflare injecting both a JavaScript Detection bootstrap and Web Analytics beacon into the otherwise script-free login page; strict CSP correctly blocked them. `no-transform` requests preservation of the origin response, avoiding those injections without allowing inline/third-party scripts. See [Cloudflare origin cache-control](https://developers.cloudflare.com/cache/concepts/cache-control/) and [Web Analytics setup](https://developers.cloudflare.com/web-analytics/get-started/). This does not alter the zone-wide configuration or other hostnames. Recheck the public browser after changing Cloudflare features or response rules.
