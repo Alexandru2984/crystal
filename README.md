@@ -1,4 +1,4 @@
-# Crystal Traffic 3.0
+# Crystal Traffic 3.1
 
 A private operations workspace for Nginx traffic, built with Crystal, Kemal and self-hosted Chart.js. Observe live requests, review heuristic signatures and investigate suspicious sources without sending telemetry to an analytics or enrichment service.
 
@@ -7,6 +7,7 @@ A private operations workspace for Nginx traffic, built with Crystal, Kemal and 
 - Live request stream, status/method charts, source rankings and error logs.
 - Structured search: `status:5xx path:/api`, `ip:192.0.2.1`, `method:POST score:75`, `bot:true`; combine with severity and time-window filters.
 - Up to 12 browser-local saved views and CSV/JSON exports of the filtered retained requests.
+- Incident correlation by source/endpoint, local triage and notes, captured timelines, summary JSON/Markdown and explicit private evidence exports. See the [incident workspace guide](docs/INCIDENT-WORKSPACE.md).
 - Endpoint error analysis, IP profiles, a 32-IP watchlist and a configurable alert inbox with acknowledgements. Alerts run while the page is open and live; they are not background notifications.
 - Pause/resume, a working history scrubber, selectable replay speeds and authoritative reconnect snapshots.
 - Log readability, ingestion/rejected-line counts, uptime, retention and profile-eviction indicators.
@@ -42,7 +43,7 @@ cd ..
 python3 scripts/verify.py --binary traffic-analyzer/bin/analyzer --browser
 ```
 
-The verification runner starts an isolated loopback server with synthetic documentation-range IPs, temporary log files and public fixture credentials. It tests authentication, origin checks, session cookies, body limits, viewer/message limits, credential redaction, live log tailing, logout revocation, browser interactions and all six panels at 320/390/768/1440 px. It never reads production credentials or writes production logs. Screenshots use synthetic data and are written to `/tmp/crystal-qa` by default.
+The verification runner starts an isolated loopback server with synthetic documentation-range IPs, temporary log files and public fixture credentials. It tests authentication, origin checks, session cookies, body limits, viewer/message limits, credential redaction, live log tailing, logout revocation, browser interactions (including incident triage, snapshot stability and export privacy) and all seven panels at 320/390/768/1440 px. It never reads production credentials or writes production logs. Screenshots use synthetic data and are written to `/tmp/crystal-qa` by default.
 
 For manual local development, explicitly export the configuration in [`.env.example`](traffic-analyzer/.env.example) using a real bcrypt hash, set `APP_ORIGIN=http://127.0.0.1:8070`, and run the binary from `traffic-analyzer`. Environment files are not loaded automatically. Secure cookies require an HTTPS deployment; the browser test uses Chromium's loopback exception.
 

@@ -20,6 +20,11 @@ Date: 2026-11-29. Scope: the private Crystal/Kemal telemetry product at crystal.
 - Multi-user accounts, passkeys/SSO, roles and a durable administrative audit trail.
 - Opt-in webhook/email alerts with secret management, destinations and delivery retry controls.
 - Prometheus/OpenTelemetry integration, baseline comparison and configurable signature packs.
-- Explicit privacy modes and aggregation for sharing sanitized incident evidence.
+- Configurable ingestion privacy policies and durable incident-sharing controls beyond the delivered in-browser summary exports.
 
 Avoid adding public signup, payment, external enrichment calls or automatic firewall changes to a private production observer without designing their access and data boundaries first.
+
+
+## Delivered follow-up: incident investigation (3.1)
+
+Source/endpoint correlation, validated event times, a 50-card workspace with filters/order applied before the cap, chronological captured evidence, bounded in-tab notes and triage with reopening on additional activity, privacy-minimized summary JSON/Markdown, explicit private evidence bundles and exact endpoint search. Annotations are ephemeral; durable incident history and shared multi-user workflow remain separate future work. See [the operator guide](INCIDENT-WORKSPACE.md).
