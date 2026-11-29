@@ -180,6 +180,8 @@
         Radar <span class="tab-badge-threat" id="threat-tab-badge">0</span>
       </button>
 
+      <button class="tab-btn" data-tab="tab-incidents" id="button-tab-incidents" role="tab" aria-controls="tab-incidents" aria-selected="false" tabindex="-1">Incidents <span class="tab-badge" id="incident-badge">0</span></button>
+
       <button class="tab-btn" data-tab="tab-analytics" id="button-tab-analytics" role="tab" aria-controls="tab-analytics" aria-selected="false" tabindex="-1">
         <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" fill="none" stroke-width="2">
           <circle cx="12" cy="12" r="10"></circle>
@@ -293,7 +295,7 @@
       <button class="btn btn-secondary" id="reset-filters" type="button">Reset filters</button>
       <span class="matched-count" id="matched-count" role="status">0 requests match</span>
     </div>
-    <details class="filter-guide"><summary>Search syntax and saved views</summary><p id="filter-help">Combine terms with spaces: <code>status:5xx path:/api</code>, <code>ip:192.0.2.1</code>, <code>method:POST score:75</code>, <code>bot:true</code>. Exports and Investigate use the current filters.</p>
+    <details class="filter-guide"><summary>Search syntax and saved views</summary><p id="filter-help">Combine terms with spaces: <code>status:5xx path:/api</code>, <code>ip:192.0.2.1</code>, <code>method:POST score:75</code>, <code>bot:true</code>. Use <code>endpoint:/api/orders</code> for an exact path. Exports, Investigate and Incidents use the current filters.</p>
       <div class="save-view-row"><label for="view-name">View name</label><input id="view-name" maxlength="40" placeholder="API errors"><button id="save-view" class="btn btn-secondary" type="button">Save current view</button><span>Stored in this browser.</span></div>
     </details>
 
@@ -492,9 +494,25 @@
       </div>
     </section>
 
+    <section class="tab-content" id="tab-incidents" role="tabpanel" aria-labelledby="button-tab-incidents" tabindex="0">
+      <div class="investigation-header"><div><p class="eyebrow">CORRELATION & TRIAGE</p><h2>Incident workspace</h2><p id="incident-count" role="status">Waiting for retained requests</p></div><span class="privacy-label">Passive correlation</span></div>
+      <p class="scope-note">Signature activity is grouped by source; HTTP 5xx failures by exact endpoint. A gap over five minutes starts a new cluster. Global request filters apply. These clusters are leads for review, not confirmed breaches.</p>
+      <div class="incident-toolbar">
+        <div class="filter-field"><label for="incident-severity">Severity</label><select id="incident-severity"><option value="">All severities</option><option value="high">High or critical</option><option value="critical">Critical only</option></select></div>
+        <div class="filter-field"><label for="incident-kind">Kind</label><select id="incident-kind"><option value="">All activity</option><option value="security">Security activity</option><option value="availability">Endpoint failures</option></select></div>
+        <div class="filter-field"><label for="incident-triage-filter">Triage</label><select id="incident-triage-filter"><option value="">All states</option><option value="new">New</option><option value="investigating">Investigating</option><option value="resolved">Resolved</option></select></div>
+        <div class="filter-field"><label for="incident-sort">Order</label><select id="incident-sort"><option value="severity">Highest severity</option><option value="recent">Most recent</option><option value="volume">Most requests</option></select></div>
+        <button id="incident-reset-filters" class="btn btn-secondary" type="button">Reset incident filters</button>
+      </div>
+      <p class="scope-note incident-local-note">Triage and notes stay in this tab. Reloading clears them; filters and buffer eviction can change which clusters are visible. Additional matching activity reopens a resolved cluster.</p>
+      <p id="incident-undated" class="scope-note warning-color" hidden></p>
+      <p id="incident-limit-note" class="scope-note" hidden>Showing the first 50 clusters for the chosen filters and order. Narrow the request or incident filters to review other retained activity.</p>
+      <div id="incident-list" class="incident-grid"></div>
+    </section>
+
     <!-- Footer -->
     <footer class="app-footer">
-      <div>Crystal Traffic v3.0 · Private operations workspace</div>
+      <div>Crystal Traffic v3.1 · Private operations workspace</div>
       <div>Passive detection · Bounded memory · <kbd>/</kbd> Search · <kbd>Space</kbd> Pause</div>
     </footer>
   </div>
@@ -573,8 +591,27 @@
     </div>
   </div>
 
+  <div class="modal-backdrop" id="incident-modal" aria-hidden="true" style="display:none;">
+    <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="incident-title" aria-describedby="incident-evidence-scope">
+      <div class="modal-header"><div class="modal-title"><span id="incident-title">Incident review</span><span id="incident-detail-severity" class="incident-severity"></span></div><button id="incident-close" class="btn-close-modal" aria-label="Close incident review" type="button">&times;</button></div>
+      <div class="modal-body">
+        <p id="incident-subject" class="incident-detail-subject"></p>
+        <p id="incident-window" class="card-hint"></p>
+        <p id="incident-detail-count" class="incident-detail-count"></p>
+        <p id="incident-signatures" class="card-hint"></p>
+        <div class="incident-triage-form"><div class="filter-field"><label for="incident-status">Review state</label><select id="incident-status"><option value="new">New</option><option value="investigating">Investigating</option><option value="resolved">Resolved</option></select></div><label for="incident-notes">Investigation notes</label><textarea id="incident-notes" rows="3" maxlength="1000" placeholder="Observations and next steps" aria-describedby="incident-notes-count"></textarea><p id="incident-notes-count" class="card-hint">0 / 1,000 · Stored in this tab</p></div>
+        <div class="modal-actions-bar incident-evidence-actions"><button id="incident-filter-requests" class="btn btn-secondary" type="button">Filter requests</button><button id="incident-export-summary" class="btn btn-secondary" type="button">Export summary JSON</button><button id="incident-export-markdown" class="btn btn-secondary" type="button">Export summary Markdown</button></div>
+        <p class="card-hint incident-export-help">Summary exports omit IPs, URLs, query keys, absolute event times, user agents, referrers and notes.</p>
+        <details class="incident-private-export"><summary>Private investigation evidence</summary><p class="card-hint">Includes source or endpoint details, exact timestamps, the newest 100 captured requests and your in-tab notes. Query values were redacted during ingestion; paths and notes may contain sensitive data.</p><button id="incident-export-private" class="btn btn-secondary" type="button">Export private evidence JSON</button></details>
+        <h3 class="incident-timeline-heading">Captured request timeline</h3><p id="incident-evidence-scope" class="card-hint"></p>
+        <div class="table-responsive incident-timeline-wrap"><table class="stream-table incident-timeline-table"><caption class="sr-only">Captured incident requests, ordered by event time</caption><thead><tr><th scope="col">Time</th><th scope="col">Method</th><th scope="col">Status</th><th scope="col">Path</th><th scope="col">Signature</th></tr></thead><tbody id="incident-timeline"></tbody></table></div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="/core.js"></script>
+  <script src="/incidents.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

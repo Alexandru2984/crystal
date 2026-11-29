@@ -6,6 +6,7 @@
   const state = {access: [], threats: [], errors: [], pending: [], paused: false, replay: false, snapshot: [], cursor: 0, dropped: false, defcon: 5, dirty: true, rps: 0, bytes: 0, peak: 0, filters: {query: '', chip: '', score: 0, minutes: 0}, alerts: []};
   let socket, retryTimer, replayTimer, attempts = 0, expired = false, audio, lastSound = 0, modalRequest = 0;
   let overviewBusy = false;
+  let incidentWorkspace = null;
   const cooldowns = new Map();
   const history = Array(60).fill(0);
   const storage = {
@@ -144,6 +145,7 @@
     if (active === 'tab-errors') renderErrors();
     if (active === 'tab-analytics') { const stats = C.summary(visibleEvents()); rank(stats.ips, 'top-ips-list', true); rank(stats.endpoints, 'top-endpoints-list'); rank(stats.agents, 'top-ua-list'); rank(stats.referrers, 'top-referrers-list'); }
     if (active === 'tab-workspace') renderWorkspace();
+    incidentWorkspace?.render(active === 'tab-incidents');
     set('buf-size', state.access.length); set('error-badge', state.errors.length); set('threat-tab-badge', state.threats.length); set('matched-count', visibleEvents().length + ' / ' + state.access.length + ' requests match');
   }
   function renderMetrics() {
@@ -186,16 +188,21 @@
     const replayEvents = [...state.snapshot].reverse(); let index = 0; const shown = [];
     replayTimer = setInterval(() => { shown.unshift(replayEvents[index++]); renderStream(shown.filter(event => C.matches(event, state.filters))); $('tm-slider').value = Math.round(index / replayEvents.length * 100); if (index >= replayEvents.length) { resume(); toast('Replay complete. Live stream resumed.'); } }, Number($('replay-speed').value));
   });
-  $('btn-clear').addEventListener('click', () => { if (!confirm('Clear this browser’s retained view? Server buffers remain available on reconnect.')) return; resume(); state.access = []; state.threats = []; state.errors = []; state.rps = 0; state.bytes = 0; state.peak = 0; history.fill(0); state.dirty = true; render(); renderMetrics(); });
+  $('btn-clear').addEventListener('click', () => { if (!confirm('Clear this browser’s retained view and in-tab incident notes? Server buffers remain available on reconnect.')) return; resume(); state.access = []; state.threats = []; state.errors = []; incidentWorkspace?.clear(); state.rps = 0; state.bytes = 0; state.peak = 0; history.fill(0); state.dirty = true; render(); renderMetrics(); });
   $('btn-export').setAttribute('aria-expanded', 'false');
   $('btn-export').addEventListener('click', () => { const open = $('btn-export').parentElement.classList.toggle('open'); $('btn-export').setAttribute('aria-expanded', String(open)); });
   document.addEventListener('click', event => { if (!event.target.closest('.dropdown')) { $('btn-export').parentElement.classList.remove('open'); $('btn-export').setAttribute('aria-expanded', 'false'); } });
   $('export-json').addEventListener('click', event => { event.preventDefault(); const events = visibleEvents(); download(JSON.stringify({exported_at: new Date().toISOString(), scope: 'Filtered retained request buffer', filters: state.filters, events}, null, 2), 'crystal-filtered-' + Date.now() + '.json', 'application/json'); });
   $('export-csv').addEventListener('click', event => { event.preventDefault(); download(C.csv(visibleEvents()), 'crystal-filtered-' + Date.now() + '.csv', 'text/csv;charset=utf-8'); });
 
+  function focusableElements(modal) {
+    const closed = [...modal.querySelectorAll('details:not([open])')];
+    return [...modal.querySelectorAll('button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex="0"]')]
+      .filter(element => element.getClientRects().length > 0 && closed.every(detail => !detail.contains(element) || detail.querySelector(':scope > summary') === element));
+  }
   let previousFocus;
   function showModal(id) { previousFocus = document.activeElement; $(id).style.display = 'flex'; $(id).setAttribute('aria-hidden', 'false'); document.body.classList.add('dialog-open'); $(id).querySelector('button')?.focus(); }
-  function closeModal(id) { $(id).style.display = 'none'; $(id).setAttribute('aria-hidden', 'true'); document.body.classList.remove('dialog-open'); previousFocus?.focus(); }
+  function closeModal(id) { $(id).style.display = 'none'; $(id).setAttribute('aria-hidden', 'true'); document.body.classList.remove('dialog-open'); (previousFocus?.isConnected ? previousFocus : document.querySelector('.tab-btn[aria-selected="true"]'))?.focus({preventScroll: true}); }
   let currentIp = '';
   async function inspectIp(ip) {
     currentIp = ip; const request = ++modalRequest;
@@ -207,7 +214,7 @@
   document.addEventListener('click', event => { const button = event.target.closest('[data-ip]'); if (button) inspectIp(button.dataset.ip); });
   $('btn-close-ip-modal').addEventListener('click', () => closeModal('ip-modal'));
   $('btn-close-report-modal').addEventListener('click', () => closeModal('report-modal'));
-  ['ip-modal','report-modal'].forEach(id => $(id).addEventListener('click', event => { if (event.target === $(id)) closeModal(id); }));
+  ['ip-modal','report-modal','incident-modal'].forEach(id => $(id).addEventListener('click', event => { if (event.target === $(id)) closeModal(id); }));
   $('btn-copy-ip').addEventListener('click', () => copy(currentIp));
   $('btn-filter-this-ip').addEventListener('click', () => { state.filters.query = 'ip:' + currentIp; closeModal('ip-modal'); syncFilters(); activateTab('tab-stream'); });
   $('btn-report').addEventListener('click', async () => { set('report-content-text', 'Generating report…'); $('btn-download-report').disabled = true; $('btn-copy-report').disabled = true; showModal('report-modal'); try { set('report-content-text', await api('/api/report', true)); $('btn-download-report').disabled = false; $('btn-copy-report').disabled = false; } catch (error) { set('report-content-text', error.message); } });
@@ -216,8 +223,15 @@
   document.addEventListener('keydown', event => {
     const modal = [...document.querySelectorAll('.modal-backdrop')].find(el => el.style.display === 'flex');
     if (event.key === 'Escape' && modal) { closeModal(modal.id); return; }
-    if (event.key === 'Tab' && modal) { const focusable = [...modal.querySelectorAll('button:not(:disabled), a[href], input, select, textarea, [tabindex="0"]')]; const first = focusable[0], last = focusable.at(-1); if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); } return; }
-    if (modal || /INPUT|TEXTAREA|SELECT|BUTTON|A/.test(document.activeElement.tagName) || document.activeElement.isContentEditable) return;
+    if (event.key === 'Tab' && modal) {
+      const focusable = focusableElements(modal);
+      const first = focusable[0], last = focusable.at(-1);
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      return;
+    }
+    if (modal || /INPUT|TEXTAREA|SELECT|BUTTON|A|SUMMARY/.test(document.activeElement.tagName) || document.activeElement.isContentEditable) return;
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
     if (event.code === 'Space') { event.preventDefault(); pause(); }
     if (event.key === '/') { event.preventDefault(); $('view-controls').open = true; $('filter-input').focus(); }
   });
@@ -232,7 +246,7 @@
   $('alert-enabled').checked = rules.enabled; $('alert-score').value = rules.score; $('alert-errors').value = rules.errors; $('alert-rps').value = rules.rps;
   $('alert-rules').addEventListener('submit', event => { event.preventDefault(); rules = {enabled: $('alert-enabled').checked, score: Number($('alert-score').value), errors: Number($('alert-errors').value), rps: Number($('alert-rps').value)}; storage.set('rules', rules); toast('Alert rules saved in this browser.'); });
   $('ack-all').addEventListener('click', () => { state.alerts.forEach(alert => { alert.acknowledged = true; }); renderAlerts(); });
-  function renderWorkspace() { const events = visibleEvents(), stats = C.summary(events); set('investigation-count', events.length + ' matching requests'); set('investigation-error-rate', (stats.requests ? stats.errors / stats.requests * 100 : 0).toFixed(1) + '%'); set('investigation-bots', stats.bots); set('investigation-threats', stats.threats); const target = $('endpoint-tbody'); target.replaceChildren(); C.endpoints(events).forEach(endpoint => { const row = node('tr'); const button = node('button', endpoint.path, 'endpoint-button'); button.type = 'button'; button.addEventListener('click', () => { state.filters.query = 'path:"' + endpoint.path + '"'; syncFilters(); activateTab('tab-stream'); }); cell(row, button, 'path-cell'); cell(row, endpoint.requests); cell(row, endpoint.errors); cell(row, (endpoint.errors / endpoint.requests * 100).toFixed(1) + '%'); cell(row, endpoint.threats); target.append(row); }); if (!events.length) emptyTable(target, 5, 'No requests match the current filters.'); }
+  function renderWorkspace() { const events = visibleEvents(), stats = C.summary(events); set('investigation-count', events.length + ' matching requests'); set('investigation-error-rate', (stats.requests ? stats.errors / stats.requests * 100 : 0).toFixed(1) + '%'); set('investigation-bots', stats.bots); set('investigation-threats', stats.threats); const target = $('endpoint-tbody'); target.replaceChildren(); C.endpoints(events).forEach(endpoint => { const row = node('tr'); const button = node('button', endpoint.path, 'endpoint-button'); button.type = 'button'; button.addEventListener('click', () => { state.filters.query = 'endpoint:"' + endpoint.path + '"'; syncFilters(); activateTab('tab-stream'); }); cell(row, button, 'path-cell'); cell(row, endpoint.requests); cell(row, endpoint.errors); cell(row, (endpoint.errors / endpoint.requests * 100).toFixed(1) + '%'); cell(row, endpoint.threats); target.append(row); }); if (!events.length) emptyTable(target, 5, 'No requests match the current filters.'); }
   async function refreshOverview() {
     if (overviewBusy || expired) return;
     overviewBusy = true;
@@ -250,6 +264,13 @@
     }
     if (state.filters.minutes) state.dirty = true;
   }, 1000);
+  incidentWorkspace = window.CrystalIncidents.create({
+    getEvents: visibleEvents, openDialog: showModal, closeDialog: closeModal, download, toast,
+    filterRequests: incident => {
+      state.filters = {query: incident.kind === 'security' ? 'ip:' + incident.subject : 'endpoint:"' + incident.subject + '"', chip: '', score: 0, minutes: 0};
+      syncFilters(); activateTab('tab-stream');
+    }
+  });
   const compactLayout = matchMedia('(max-width: 768px)');
   const compactControls = () => { $('view-controls').open = !compactLayout.matches; };
   compactControls(); compactLayout.addEventListener('change', compactControls);

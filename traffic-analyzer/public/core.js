@@ -37,7 +37,9 @@
     return tokens.every(token => {
       const colon = token.indexOf(':');
       const key = colon > 0 ? token.slice(0, colon).toLowerCase() : '';
-      const value = token.slice(colon + 1).replace(/"/g, '').toLowerCase();
+      const literal = token.slice(colon + 1).replace(/"/g, '');
+      const value = literal.toLowerCase();
+      if (key === 'endpoint') return String(event.path || '/').split('?')[0] === literal;
       if (key === 'ip') return String(event.ip || '').toLowerCase() === value;
       if (['path', 'method', 'tag'].includes(key)) {
         const field = key === 'tag' ? 'threat_tag' : key;
@@ -103,7 +105,7 @@
 
   // Correlation is bounded by the same retained sample as the request stream.
   // A five-minute inactivity gap starts a new cluster; clean 4xx are not incidents.
-  function incidents(events) {
+  function incidents(events, options = {}) {
     const candidates = [];
     let undated = 0;
     for (const event of events.slice(0, 1000)) {
@@ -135,8 +137,13 @@
       group.tags = [...group.tags].sort();
       group.severity = group.maxScore >= 90 ? 'critical' : group.maxScore >= 70 || group.events.length >= 10 ? 'high' : 'medium';
     }
-    groups.sort((a, b) => weights[b.severity] - weights[a.severity] || b.lastSeen - a.lastSeen || b.events.length - a.events.length || a.id.localeCompare(b.id));
-    return {items: groups.slice(0, INCIDENT_LIMIT), total: groups.length, undated};
+    let matches = groups.filter(group => (!options.kind || group.kind === options.kind) &&
+      (!options.minSeverity || weights[group.severity] >= weights[options.minSeverity]) &&
+      (!options.triage || (options.stateFor ? options.stateFor(group.id, group) : 'new') === options.triage));
+    if (options.sort === 'recent') matches.sort((a, b) => b.lastSeen - a.lastSeen || a.id.localeCompare(b.id));
+    else if (options.sort === 'volume') matches.sort((a, b) => b.events.length - a.events.length || b.lastSeen - a.lastSeen || a.id.localeCompare(b.id));
+    else matches.sort((a, b) => weights[b.severity] - weights[a.severity] || b.lastSeen - a.lastSeen || b.events.length - a.events.length || a.id.localeCompare(b.id));
+    return {items: matches.slice(0, INCIDENT_LIMIT), total: groups.length, matched: matches.length, undated};
   }
 
   function incidentBundle(incident, options = {}) {

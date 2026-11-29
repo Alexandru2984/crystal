@@ -1338,3 +1338,39 @@ kbd { padding: 2px 5px; border: 1px solid var(--border-color); border-radius: 4p
 .investigation-sidebar { align-items: stretch; }
 .badge, .score-badge, .tab-badge { font-size: .8rem; }
 .new-badge { font-size: .7rem; }
+
+/* Bounded incident review and evidence snapshots. */
+.incident-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.incident-local-note { margin-top: 16px; }
+.incident-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 18px; }
+.incident-card { display: flex; flex-direction: column; gap: 14px; }
+.incident-card-heading, .incident-card-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.incident-kind-label, .incident-triage-state, .incident-card-metrics, .incident-tags, .incident-last-seen { font-size: .875rem; color: var(--text-secondary); }
+.incident-subject { font: 600 1rem/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
+.incident-severity { border: 1px solid currentColor; border-radius: 20px; padding: 4px 10px; font-size: .8125rem; text-transform: capitalize; white-space: nowrap; }
+.severity-critical { color: #fda4af; background: rgba(251,113,133,.09); }
+.severity-high { color: #fcd34d; background: rgba(252,211,77,.07); }
+.severity-medium { color: var(--text-secondary); background: rgba(148,163,184,.07); }
+.incident-tags { overflow-wrap: anywhere; }
+.incident-card-footer { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border-color); }
+.incident-triage-state { font-weight: 600; }
+.incident-empty { grid-column: 1 / -1; border: 1px dashed var(--border-color); border-radius: 12px; }
+.incident-detail-subject { font: 600 1.1rem/1.7 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; margin-bottom: 8px; }
+.incident-detail-count { margin: 14px 0 8px; }
+.incident-triage-form { display: grid; gap: 10px; margin: 24px 0; }
+.incident-triage-form>label { font-size: .875rem; color: var(--text-secondary); }
+.incident-triage-form textarea { width: 100%; resize: vertical; min-height: 100px; max-height: 300px; padding: 12px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-color); color: var(--text-primary); font-size: 1rem; }
+.incident-export-help { margin: 12px 0; line-height: 1.7; }
+.incident-private-export { padding: 16px 0; margin: 12px 0 24px; border-top: 1px solid var(--border-color); border-bottom: 1px solid var(--border-color); }
+.incident-private-export summary { cursor: pointer; padding-bottom: 8px; }
+.incident-private-export p { margin-bottom: 14px; line-height: 1.7; }
+.incident-timeline-heading { margin: 16px 0 10px; font-size: 1rem; }
+.incident-timeline-wrap { margin-top: 14px; max-height: 340px; }
+.incident-timeline-table { min-width: 660px; }
+@media (max-width: 768px) {
+  .incident-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .incident-toolbar .filter-field { min-width: 0; }
+  .incident-toolbar>button { grid-column: 1 / -1; }
+  .incident-card { padding: 18px; }
+  .incident-evidence-actions { flex-direction: column; align-items: stretch; }
+}

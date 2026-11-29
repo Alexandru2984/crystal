@@ -7,6 +7,9 @@ test('combines structured predicates and selected filters', () => {
   assert.equal(C.matches(event, {query: 'status:5xx method:POST score:80 bot:true path:/api', score: 75}), true);
   assert.equal(C.matches(event, {query: 'status:4xx'}), false);
   assert.equal(C.matches(event, {query: 'bot:false'}), false);
+  assert.equal(C.matches(event, {query: 'endpoint:/api/login'}), true);
+  assert.equal(C.matches(event, {query: 'endpoint:/api/log'}), false);
+  assert.equal(C.matches(event, {query: 'endpoint:/API/login'}), false);
   assert.equal(C.matches({...event, ip: '192.0.2.10'}, {query: 'ip:192.0.2.1'}), false);
   assert.equal(C.matches(event, {score: 90}), false);
   assert.equal(C.matches(event, {minutes: 5}, Date.UTC(2026,10,29,12,6)), false);
@@ -88,4 +91,19 @@ test('correlation respects input/card limits and caps summary timeline buckets',
   assert.equal(result.items.length, 50);
   const incident = C.incidents(Array.from({length: 1000}, (_, i) => observed(i * 300))).items[0];
   assert.ok(C.incidentBundle(incident).relative_timeline.length <= 60);
+});
+test('filters and sort order apply before the card cap so lower-ranked incidents remain discoverable', () => {
+  const events = [
+    ...Array.from({length: 60}, (_, i) => observed(i, {ip: 'security-' + i, threat_score: 95})),
+    ...Array.from({length: 3}, (_, i) => observed(100 + i, {path: '/service-' + i, threat_score: 0}))
+  ];
+  const failures = C.incidents(events, {kind: 'availability'});
+  assert.equal(failures.total, 63);
+  assert.equal(failures.matched, 3);
+  assert.equal(failures.items.length, 3);
+  const recent = C.incidents(events, {sort: 'recent'});
+  assert.equal(recent.items[0].subject, '/service-2');
+  const reviewed = C.incidents(events, {triage: 'resolved', stateFor: id => id === recent.items[0].id ? 'resolved' : 'new'});
+  assert.equal(reviewed.matched, 1);
+  assert.equal(reviewed.items[0].subject, '/service-2');
 });

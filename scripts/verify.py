@@ -61,6 +61,7 @@ def frame(reader):
 def checks(port, log_path):
     assert request(port, 'GET', '/health')[2] == b'{"status":"ok"}'
     assert request(port, 'GET', '/api/overview')[0] == 401
+    assert request(port, 'GET', '/incidents.js')[0] == 200
     assert request(port, 'GET', '/health/private')[0] == 302
     assert request(port, 'HEAD', '/api/report')[0] == 401
     assert request(port, 'GET', '/login-extra')[0] == 302

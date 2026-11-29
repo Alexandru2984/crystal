@@ -1,10 +1,10 @@
 {
   "name": "crystal-traffic-checks",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "private": true,
   "scripts": {
     "test": "node --test test/core.test.cjs",
-    "check": "node --check public/app.js && node --check public/core.js && node --check test/browser.cjs"
+    "check": "node --check public/app.js && node --check public/core.js && node --check public/incidents.js && node --check test/browser.cjs"
   },
   "devDependencies": {
     "playwright": "1.64.1"
