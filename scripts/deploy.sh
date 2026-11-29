@@ -26,7 +26,7 @@ release="$repo_root/.releases/$release_id"
 healthy() {
   systemctl is-active --quiet traffic-analyzer.service &&
     curl --fail --silent --max-time 2 http://127.0.0.1:8070/health |
-      python3 -c 'import json,sys; assert json.load(sys.stdin)=={"status":"ok"}'
+      python3 -c 'import json,sys; body=sys.stdin.read(); sys.exit(0 if body and json.loads(body)=={"status":"ok"} else 1)'
 }
 if [[ "$previous" == "$release_id" && -x "$release/bin/analyzer" ]]; then
   if ! healthy; then
