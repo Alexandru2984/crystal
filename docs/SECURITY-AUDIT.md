@@ -1,0 +1,36 @@
+# Security review and operational inventory
+
+Reviewed: 2026-11-29. Baseline: ac74aeb. Method: source review, dedicated service/vhost inspection, unauthenticated read-only probes and 14 existing specs. No brute-force, exploitation or load testing against production.
+
+## Trust model
+
+Internet → Cloudflare → local Nginx → loopback Kemal → Nginx access/error logs → private operator browser. Direct HTTPS Nginx traffic also exists. Log fields and forwarding headers are attacker controlled unless sanitized at their respective boundary. The service reads logs across this VPS, so a telemetry disclosure can reveal requests for other hosted services.
+
+## Findings at baseline
+
+| ID | Priority | Evidence and consequence | Delivery stage |
+| --- | --- | --- | --- |
+| S01 | High | `client_ip` trusts CF-Connecting-IP, X-Forwarded-For and X-Real-IP; the dedicated vhost does not overwrite these. Forged identities can bypass per-IP login throttling. | 2 |
+| S02 | High | IP profiles, user-agent sets, velocity maps and timestamp arrays have no capacity bounds. Unique IP/UA floods can exhaust the 128 MiB service limit. | 3 |
+| S03 | High | Open sockets have no session revalidation; logout/24-hour expiry only affects later HTTP requests. Existing sockets can continue receiving logs. Broadcast holds one mutex during socket I/O. | 2–3 |
+| S04 | High | Paths/referrers/error messages can contain tokens, passwords and user data; all are sent to browsers and exports without credential redaction. | 2 |
+| S05 | Medium | Public allowlist uses arbitrary prefixes (`/health...`, `/login...`); route filters depend on framework route matching. Use a dedicated middleware before static/routing and upgrades. Baseline anonymous `/live` probe returned 403; no anonymous socket disclosure was demonstrated. | 2 |
+| S06 | Medium | GET logout mutates state; no explicit write-origin check; health publicly reveals security activity. Login has no aggregate work budget and large form bodies use framework defaults. | 2 |
+| S07 | Medium | Authenticated responses lack cache prevention. Shared Nginx CSP allows inline scripts and analytics; private dashboard loads external analytics. | 2, 5 |
+| S08 | Medium | CSV quotes are not escaped for every column and attacker-controlled cells can be interpreted as spreadsheet formulae. | 4 |
+| S09 | Medium | DEFCON loses severity on the next tick because it retains timestamps without scores. Preseed parses old records as current requests, causing spurious bursts. | 3 |
+| S10 | Medium | Reconnection appends the snapshot to existing counters and rows; paused queues and browser ranking maps can grow without bound. Scrubber changes state without showing history. | 5 |
+| S11 | Medium | Startup silently chooses another port if 8070 is busy, leaving Nginx pointing at the wrong service. No checked-in deployment/rollback contract. | 3, 6 |
+| S12 | Low | Lockfile is ignored, dependency version unconstrained, workflow has no explicit permissions/concurrency; claims of encrypted sessions, WAF enforcement, zero GC pauses and guaranteed latency are unsupported. | 6 |
+
+## Blast radius and detection
+
+Worst case: an operator session or service compromise exposes retained IPs, user agents, request paths and error details across VPS services; privileged service compromise is constrained by the existing dedicated account, loopback-only access, read-only filesystem, no capabilities, log mounts and 128 MiB limit. Actual human/user count and financial loss cannot be quantified from these logs; no invented ALE estimate is appropriate.
+
+Top threats: identity spoofing at the proxy boundary; information disclosure via sessions/telemetry; denial of service through unbounded state and slow sockets. Detection should combine bounded authentication event logs, service restart/memory monitoring and log-source freshness. Browser alerts only run while an operator has the page open; they are not an on-call notification system. There is no evidence of a staffed on-call or a measured current detection time.
+
+## Response and vendors
+
+Use the incident runbook added with operational documentation. Its walkthrough is a local exercise, not evidence of a real external incident response rehearsal. Cloudflare already carries traffic; GitHub hosts source/CI. No new telemetry, enrichment or analytics vendor is needed for this release. Contract/DPA status and regulatory scope cannot be determined from this checkout. Assess the actual data and applicable notification obligations with the owner if an incident occurs.
+
+Verdict at baseline: **mitigate before deploying new functionality**. This is a scoped technical review, not a penetration-test certificate or a claim that every vulnerability is removed.
