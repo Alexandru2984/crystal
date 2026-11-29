@@ -5,6 +5,7 @@ require "crypto/bcrypt/password"
 require "random/secure"
 require "uri"
 require "./security"
+require "./telemetry"
 
 # --- Models & Parsers ---
 
@@ -145,10 +146,11 @@ module ThreatEngine
   COMMAND_INJECTION_REGEX = /(?:;\s*(?:cat|ls|id|whoami|curl|wget|bash|sh|nc|python|perl)\b|\|\s*(?:cat|id|whoami|bash|sh)\b|\$\((?:whoami|id|cat)\b|`\s*(?:whoami|id)\s*`)/i
 
   def self.evaluate(path : String, user_agent : String, is_burst : Bool) : ThreatEvaluation
-    path_decoded = begin
-      URI.decode_www_form(path)
+    path_decoded = path
+    2.times do
+      path_decoded = URI.decode_www_form(path_decoded)
     rescue
-      path
+      break
     end
     combined = "#{path} #{path_decoded}"
 
@@ -164,7 +166,7 @@ module ThreatEngine
       return ThreatEvaluation.new(true, 90, "Path Traversal", "Directory traversal / LFI file reading attempt")
     end
 
-    if SENSITIVE_PROBE_REGEX.match(path)
+    if SENSITIVE_PROBE_REGEX.match(combined)
       return ThreatEvaluation.new(true, 60, "Sensitive Probe", "Targeting credentials, configs, or administrative panels")
     end
 
@@ -187,7 +189,7 @@ class VelocityTracker
   BURST_THRESHOLD = 25
   WINDOW          = 5.seconds
 
-  def initialize
+  def initialize(@capacity = 4096)
     @ip_timestamps = Hash(String, Array(Time)).new
     @mutex = Mutex.new
   end
@@ -195,8 +197,10 @@ class VelocityTracker
   def record(ip : String) : Tuple(Bool, Int32)
     now = Time.utc
     @mutex.synchronize do
-      times = @ip_timestamps[ip]? || Array(Time).new
+      times = @ip_timestamps.delete(ip) || Array(Time).new
+      @ip_timestamps.delete(@ip_timestamps.keys.first) if @ip_timestamps.size >= @capacity
       times.reject! { |t| (now - t) > WINDOW }
+      times.shift if times.size >= BURST_THRESHOLD
       times << now
       @ip_timestamps[ip] = times
       is_burst = times.size >= BURST_THRESHOLD
@@ -224,36 +228,37 @@ class DefconMonitor
   property threat_count_last_min : Int32 = 0
   property last_threat_time : Time? = nil
 
-  def initialize
-    @threat_timestamps = Array(Time).new
+  def initialize(@clock : Proc(Time) = -> { Time.utc })
+    @buckets = Hash(Int64, Tuple(Int32, Int32)).new
     @mutex = Mutex.new
   end
 
   def record_threat(score : Int32) : Int32
-    now = Time.utc
+    now = @clock.call
     @mutex.synchronize do
-      @threat_timestamps << now
+      second = now.to_unix
+      count, maximum = @buckets[second]? || {0, 0}
+      @buckets[second] = {count + 1, Math.max(maximum, score)}
       @last_threat_time = now
-      recalculate(now, score)
+      recalculate(now)
       @current_level
     end
   end
 
   def tick : Int32
-    now = Time.utc
     @mutex.synchronize do
-      recalculate(now, 0)
+      recalculate(@clock.call)
       @current_level
     end
   end
 
-  private def recalculate(now : Time, recent_score : Int32)
-    @threat_timestamps.reject! { |t| (now - t) > 60.seconds }
-    @threat_count_last_min = @threat_timestamps.size
-
-    @current_level = if recent_score >= 90 || @threat_count_last_min >= 25
+  private def recalculate(now : Time)
+    @buckets.reject! { |second, _| now.to_unix - second >= 60 }
+    @threat_count_last_min = @buckets.values.sum { |bucket| bucket[0] }
+    score = @buckets.values.max_of? { |bucket| bucket[1] } || 0
+    @current_level = if score >= 90 || @threat_count_last_min >= 25
                        1
-                     elsif recent_score >= 70 || @threat_count_last_min >= 10
+                     elsif score >= 70 || @threat_count_last_min >= 10
                        2
                      elsif @threat_count_last_min >= 4
                        3
@@ -286,7 +291,8 @@ class IpProfileManager
     end
   end
 
-  def initialize
+  def initialize(@capacity = 1024)
+    @evictions = 0
     @profiles = Hash(String, InternalData).new
     @mutex = Mutex.new
   end
@@ -294,13 +300,18 @@ class IpProfileManager
   def record(ip : String, path : String, status : Int32, user_agent : String, threat : ThreatEvaluation)
     now = Time.utc
     @mutex.synchronize do
-      data = @profiles[ip]? || begin
+      data = @profiles.delete(ip) || begin
+        if @profiles.size >= @capacity
+          @profiles.delete(@profiles.keys.first)
+          @evictions += 1
+        end
         d = InternalData.new(ip)
         d.first_seen = now
         @profiles[ip] = d
         d
       end
 
+      @profiles[ip] = data
       data.total_requests += 1
       data.last_seen = now
       if status >= 400
@@ -317,10 +328,10 @@ class IpProfileManager
         end
       end
 
-      data.user_agents.add(user_agent) unless user_agent.empty? || user_agent == "-"
+      data.user_agents.add(user_agent[0, 256]) if data.user_agents.size < 16 && !user_agent.empty? && user_agent != "-"
 
-      data.recent_paths.unshift(path)
-      if data.recent_paths.size > 20
+      data.recent_paths.unshift(path[0, 512])
+      if data.recent_paths.size > 10
         data.recent_paths.pop
       end
     end
@@ -374,7 +385,7 @@ class IpProfileManager
     @mutex.synchronize do
       total_ips = @profiles.size
       attacking_ips = @profiles.values.count { |d| d.threat_count > 0 }
-      {total_ips: total_ips, attacking_ips: attacking_ips}
+      {total_ips: total_ips, attacking_ips: attacking_ips, evicted_profiles: @evictions, profile_capacity: @capacity}
     end
   end
 end
@@ -395,7 +406,7 @@ module LogParser
     "nmap", "sqlmap", "nikto", "masscan", "censys", "zgrab",
   ]
 
-  def self.parse_access(line : String) : AccessEvent?
+  def self.parse_access(line : String, live : Bool = true) : AccessEvent?
     return nil if line.bytesize > 16_384 || !line.valid_encoding?
     if m = ACCESS_REGEX.match(line)
       method = m[3]? || "GET"
@@ -408,7 +419,8 @@ module LogParser
       ua_lower = ua.downcase
       is_bot = BOT_PATTERNS.any? { |p| ua_lower.includes?(p) }
 
-      is_burst, _ = VELOCITY_TRACKER.record(m[1])
+      return nil unless Socket::IPAddress.valid?(m[1]) && (100..599).includes?(status)
+      is_burst = live ? VELOCITY_TRACKER.record(m[1])[0] : false
       threat = ThreatEngine.evaluate(path, ua, is_burst)
 
       path = TelemetryPrivacy.url(path)
@@ -624,39 +636,113 @@ SESSION_MANAGER = SessionManager.new
 # --- WebSocket Hub with Dead Socket Cleanup & Heartbeat ---
 
 class WebSocketHub
+  record Client, socket : HTTP::WebSocket, queue : Channel(String)
+
   def initialize
-    @sockets = Set(HTTP::WebSocket).new
+    @clients = Hash(HTTP::WebSocket, Client).new
     @mutex = Mutex.new
   end
 
   def add(socket : HTTP::WebSocket)
-    @mutex.synchronize { @sockets.add(socket) }
+    queue = Channel(String).new(32)
+    @mutex.synchronize { @clients[socket] = Client.new(socket, queue) }
+    spawn do
+      begin
+        while message = queue.receive?
+          socket.send(message)
+        end
+      rescue
+      ensure
+        remove(socket)
+      end
+    end
   end
 
   def remove(socket : HTTP::WebSocket)
-    @mutex.synchronize { @sockets.delete(socket) }
+    client = @mutex.synchronize { @clients.delete(socket) }
+    client.try &.queue.close
+    socket.close rescue nil
   end
 
   def broadcast(message : String)
-    dead = [] of HTTP::WebSocket
-    @mutex.synchronize do
-      @sockets.each do |socket|
-        begin
-          socket.send(message)
-        rescue
-          dead << socket
-        end
+    clients = @mutex.synchronize { @clients.values.dup }
+    clients.each do |client|
+      select
+      when client.queue.send(message)
+      else
+        remove(client.socket)
       end
-      dead.each { |s| @sockets.delete(s) }
+    rescue Channel::ClosedError
+      remove(client.socket)
     end
   end
 
   def size : Int32
-    @mutex.synchronize { @sockets.size }
+    @mutex.synchronize { @clients.size }
   end
 end
 
 WS_HUB = WebSocketHub.new
+
+# Crystal 1.18's WebSocket accumulates fragmented messages in IO::Memory.
+# Keep the standard protocol parser, but cap that buffer before assembly.
+class SocketMessageBuffer < IO::Memory
+  def write(slice : Bytes) : Nil
+    raise IO::Error.new("WebSocket input limit exceeded") if size + slice.size > 4096
+    super
+  end
+end
+
+class BoundedWebSocket < HTTP::WebSocket
+  def initialize(io : IO)
+    super(io, sync_close: false)
+    @current_message = SocketMessageBuffer.new
+  end
+end
+
+class LiveHandler < HTTP::WebSocketHandler
+  def initialize
+    super { |_, _| }
+  end
+
+  def call(context) : Nil
+    request = context.request
+    unless websocket_upgrade_request?(request) && request.headers["Sec-WebSocket-Version"]? == "13"
+      context.response.status_code = 426
+      return
+    end
+    key = request.headers["Sec-WebSocket-Key"]?
+    unless key && key.bytesize == 24
+      context.response.status_code = 400
+      return
+    end
+    response = context.response
+    response.status_code = 101
+    response.headers["Upgrade"] = "websocket"
+    response.headers["Connection"] = "Upgrade"
+    response.headers["Sec-WebSocket-Accept"] = HTTP::WebSocket::Protocol.key_challenge(key)
+    response.upgrade do |io|
+      if io.is_a?(TCPSocket)
+        io.read_timeout = 75.seconds
+        io.write_timeout = 5.seconds
+      end
+      socket = BoundedWebSocket.new(io)
+      begin
+        stream_socket(socket, context)
+        socket.run
+      rescue IO::Error
+      ensure
+        WS_HUB.remove(socket)
+        io.close rescue nil
+      end
+    end
+  end
+end
+
+LIVE_HANDLER    = LiveHandler.new
+ACCESS_LOG_PATH = ENV["ACCESS_LOG_PATH"]? || "/var/log/nginx/access.log"
+ERROR_LOG_PATH  = ENV["ERROR_LOG_PATH"]? || "/var/log/nginx/error.log"
+APP_STARTED     = Time.monotonic
 
 # --- Helper Methods ---
 
@@ -687,6 +773,7 @@ def start_worker_pool(num_workers = 3)
             WS_HUB.broadcast(error_event.to_json)
           else
             if access_event = LogParser.parse_access(trimmed)
+              PipelineHealth.record(true)
               ACCESS_BUFFER.push(access_event)
               WS_HUB.broadcast(access_event.to_json)
 
@@ -707,6 +794,8 @@ def start_worker_pool(num_workers = 3)
                 THREAT_BUFFER.push(threat_event)
                 WS_HUB.broadcast(threat_event.to_json)
               end
+            else
+              PipelineHealth.record(false)
             end
           end
         rescue ex
@@ -720,15 +809,16 @@ end
 # --- Pre-seed Buffers from Log Files ---
 
 def preseed_buffers
-  access_path = "/var/log/nginx/access.log"
+  access_path = ACCESS_LOG_PATH
   if File.exists?(access_path)
     begin
-      lines = `tail -n 250 #{access_path}`.lines
+      lines = IO::Memory.new
+      Process.run("tail", ["-n", "250", "--", access_path], output: lines)
+      lines = lines.to_s.lines
       lines.each do |line|
-        if event = LogParser.parse_access(line)
+        if event = LogParser.parse_access(line, live: false)
           ACCESS_BUFFER.push(event)
           if event.threat_score > 0
-            DEFCON_MONITOR.record_threat(event.threat_score)
             THREAT_BUFFER.push(ThreatEvent.new(
               ip: event.ip,
               time: event.time,
@@ -749,10 +839,12 @@ def preseed_buffers
     end
   end
 
-  error_path = "/var/log/nginx/error.log"
+  error_path = ERROR_LOG_PATH
   if File.exists?(error_path)
     begin
-      lines = `tail -n 30 #{error_path}`.lines
+      lines = IO::Memory.new
+      Process.run("tail", ["-n", "30", "--", error_path], output: lines)
+      lines = lines.to_s.lines
       lines.each do |line|
         trimmed = line.strip
         next if trimmed.empty?
@@ -779,7 +871,16 @@ def tail_log(file_path : String, is_error : Bool)
     begin
       Process.run("tail", ["-F", "-n", "0", file_path]) do |proc|
         io = proc.output
-        while line = io.gets
+        while line = io.gets(16_385, chomp: false)
+          if line.bytesize > 16_384
+            until line.ends_with?('\n')
+              remainder = io.gets(16_385, chomp: false)
+              break unless remainder
+              line = remainder
+            end
+            PipelineHealth.record(false)
+            next
+          end
           LOG_CHANNEL.send({line, is_error})
         end
       end
@@ -792,28 +893,30 @@ end
 
 # --- Background Maintenance Tasks ---
 
-spawn do
-  loop do
-    sleep 10.seconds
-    # Regular DEFCON tick & Heartbeat to keep Cloudflare tunnels and browser sockets active
-    current_defcon = DEFCON_MONITOR.tick
-    payload = {
-      type:             "heartbeat",
-      timestamp:        Time.utc.to_unix,
-      viewers:          WS_HUB.size,
-      defcon:           current_defcon,
-      threats_last_min: DEFCON_MONITOR.threat_count_last_min,
-    }.to_json
-    WS_HUB.broadcast(payload)
+unless ENV["CRYSTAL_ENV"]? == "test"
+  spawn do
+    loop do
+      sleep 10.seconds
+      # Regular DEFCON tick & Heartbeat to keep Cloudflare tunnels and browser sockets active
+      current_defcon = DEFCON_MONITOR.tick
+      payload = {
+        type:             "heartbeat",
+        timestamp:        Time.utc.to_unix,
+        viewers:          WS_HUB.size,
+        defcon:           current_defcon,
+        threats_last_min: DEFCON_MONITOR.threat_count_last_min,
+      }.to_json
+      WS_HUB.broadcast(payload)
+    end
   end
-end
 
-spawn do
-  loop do
-    sleep 10.minutes
-    SESSION_MANAGER.prune_expired
-    RATE_LIMITER.prune
-    VELOCITY_TRACKER.prune
+  spawn do
+    loop do
+      sleep 1.minute
+      SESSION_MANAGER.prune_expired
+      RATE_LIMITER.prune
+      VELOCITY_TRACKER.prune
+    end
   end
 end
 
@@ -932,6 +1035,11 @@ get "/api/ip/:ip" do |env|
   end
 end
 
+get "/api/overview" do |env|
+  env.response.content_type = "application/json"
+  TelemetryOverview.snapshot.to_json
+end
+
 get "/api/threats" do |env|
   env.response.content_type = "application/json"
   {
@@ -956,13 +1064,15 @@ get "/api/report" do |env|
     io.puts "**Current DEFCON Level:** `DEFCON #{DEFCON_MONITOR.current_level}`"
     io.puts ""
     io.puts "## 1. Executive Summary"
-    io.puts "- **Total Processed Requests in Memory:** `#{ACCESS_BUFFER.size}`"
+    io.puts "- **Requests retained in ring buffer:** `#{ACCESS_BUFFER.size}`"
     io.puts "- **Total Active Unique Client IPs:** `#{stats[:total_ips]}`"
-    io.puts "- **Identified Hostile / Suspicious IPs:** `#{stats[:attacking_ips]}`"
+    io.puts "- **IPs with heuristic matches:** `#{stats[:attacking_ips]}`"
     io.puts "- **Threats Detected:** `#{threats.size}`"
     io.puts "- **Server Error Events:** `#{ERROR_BUFFER.size}`"
     io.puts ""
-    io.puts "## 2. Top Offending Attackers"
+    io.puts "This is passive heuristic telemetry. Matches do not prove an attack succeeded or traffic was blocked. Query values are redacted; path segments and IPs can still contain personal data."
+    io.puts ""
+    io.puts "## 2. IPs with heuristic matches"
     io.puts "| IP Address | Threat Count | Max Score | Identified Tags | Last Active |"
     io.puts "| :--- | :--- | :--- | :--- | :--- |"
     if attackers.empty?
@@ -975,7 +1085,7 @@ get "/api/report" do |env|
     end
     io.puts ""
     io.puts "## 3. Recent Attack Signatures"
-    threats.first(15).each do |t|
+    threats.last(15).reverse.each do |t|
       io.puts "- `[#{t.time}]` **#{t.tag}** (Score: #{t.score}) from `#{t.ip}` via `#{t.method} #{t.path}`: *#{t.reason}*"
     end
     io.puts ""
@@ -984,8 +1094,7 @@ get "/api/report" do |env|
   end
 end
 
-ws "/live" do |socket, env|
-  WS_HUB.add(socket)
+def stream_socket(socket : HTTP::WebSocket, env : HTTP::Server::Context)
   token = env.request.cookies[SecurityPolicy::COOKIE]?.try(&.value)
   spawn do
     until socket.closed?
@@ -1010,19 +1119,23 @@ ws "/live" do |socket, env|
 
   begin
     socket.send(initial_payload)
+    WS_HUB.add(socket)
   rescue
     WS_HUB.remove(socket)
   end
 
   socket.on_message do |msg|
-    if msg == "pong" || msg == "ping"
-      # Heartbeat reply
-    end
+    socket.close(1008, "Unexpected message") unless msg == "pong" || msg == "ping"
   end
 
   socket.on_close do
     WS_HUB.remove(socket)
   end
+end
+
+get "/live" do |env|
+  LIVE_HANDLER.call(env)
+  ""
 end
 
 get "/" do |env|
@@ -1036,29 +1149,16 @@ end
 
 # --- Port Allocation & Startup ---
 
-def find_free_port(start_port : Int32)
-  port = start_port
-  while true
-    begin
-      server = TCPServer.new("127.0.0.1", port)
-      server.close
-      return port
-    rescue Socket::BindError
-      port += 1
-    end
-  end
-end
-
 unless ENV["CRYSTAL_ENV"]? == "test"
   preseed_buffers
   start_worker_pool(3)
-  spawn tail_log("/var/log/nginx/access.log", false)
-  spawn tail_log("/var/log/nginx/error.log", true)
+  spawn tail_log(ACCESS_LOG_PATH, false)
+  spawn tail_log(ERROR_LOG_PATH, true)
 
   port = ENV["PORT"]?.try(&.to_i?) || 8070
-  free_port = find_free_port(port)
-  app_log "Crystal Traffic Analyzer listening on http://127.0.0.1:#{free_port}"
+  raise "Invalid PORT" unless (1024..65535).includes?(port)
+  app_log "Crystal Traffic Analyzer listening on http://127.0.0.1:#{port}"
 
-  Kemal.config.port = free_port
+  Kemal.config.port = port
   Kemal.run
 end

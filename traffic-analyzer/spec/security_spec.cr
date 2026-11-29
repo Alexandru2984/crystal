@@ -63,3 +63,62 @@ describe SessionManager do
     manager.valid?(token).should be_false
   end
 end
+
+describe DefconMonitor do
+  it "keeps severity for the full rolling window and recovers after expiry" do
+    now = Time.utc
+    monitor = DefconMonitor.new(clock: -> { now })
+    monitor.record_threat(95)
+    now += 10.seconds
+    monitor.tick.should eq(1)
+    now += 50.seconds
+    monitor.tick.should eq(5)
+    monitor.threat_count_last_min.should eq(0)
+  end
+end
+
+describe IpProfileManager do
+  it "bounds profiles, user agents and recent paths under unique-input floods" do
+    manager = IpProfileManager.new(capacity: 2)
+    30.times { |i| manager.record("192.0.2.1", "/#{i}", 200, "agent-#{i}", ThreatEvaluation.new) }
+    profile = manager.get_profile("192.0.2.1").not_nil!
+    profile.user_agents.size.should eq(16)
+    profile.recent_paths.size.should eq(10)
+    manager.record("192.0.2.2", "/", 200, "ua", ThreatEvaluation.new)
+    manager.record("192.0.2.3", "/", 200, "ua", ThreatEvaluation.new)
+    manager.stats[:total_ips].should eq(2)
+    manager.stats[:evicted_profiles].should eq(1)
+    manager.get_profile("192.0.2.1").should be_nil
+  end
+end
+
+describe LogParser do
+  it "does not invent bursts when seeding historical requests" do
+    30.times do
+      line = %[192.0.2.90 - - [05/Nov/2026:03:35:16 +0200] "GET / HTTP/1.1" 200 10 "-" "Mozilla"]
+      LogParser.parse_access(line, live: false).not_nil!.threat_score.should eq(0)
+    end
+  end
+
+  it "rejects oversized records and invalid client identities" do
+    LogParser.parse_access("x" * 16_385).should be_nil
+    line = %[invalid-ip - - [05/Nov/2026:03:35:16 +0200] "GET / HTTP/1.1" 200 10 "-" "Mozilla"]
+    LogParser.parse_access(line).should be_nil
+  end
+end
+
+describe SocketMessageBuffer do
+  it "rejects oversized fragmented messages before buffering them" do
+    buffer = SocketMessageBuffer.new
+    buffer.write(Bytes.new(4096))
+    expect_raises(IO::Error) { buffer.write(Bytes.new(1)) }
+    buffer.size.should eq(4096)
+  end
+end
+
+describe ThreatEngine do
+  it "detects encoded config probes and double-encoded traversal" do
+    ThreatEngine.evaluate("/%2eenv", "Mozilla", false).tag.should eq("Sensitive Probe")
+    ThreatEngine.evaluate("/?file=%252e%252e%252fetc%252fpasswd", "Mozilla", false).tag.should eq("Path Traversal")
+  end
+end
