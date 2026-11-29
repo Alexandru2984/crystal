@@ -18,7 +18,7 @@ UMask=0077
 
 StateDirectory=traffic-analyzer
 StateDirectoryMode=0700
-BindReadOnlyPaths=/home/micu/crystal/traffic-analyzer
+BindReadOnlyPaths=/home/micu/crystal/.releases
 TemporaryFileSystem=/var/log:ro
 BindReadOnlyPaths=/var/log/nginx
 
