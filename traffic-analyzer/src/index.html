@@ -334,6 +334,33 @@
             <canvas id="methodChart" role="img" aria-label="HTTP methods for retained requests"></canvas>
           </div>
         </div>
+
+        <div class="card chart-card-wide trends-card">
+          <div class="card-header trends-header">
+            <div>
+              <h3>Status timeline &amp; historical trends</h3>
+              <span class="card-hint" id="trends-subtitle">Per-minute status breakdown (retained sample) · Aggregate counters only</span>
+            </div>
+            <div class="trend-ranges" role="group" aria-label="Trend time range">
+              <button type="button" class="trend-range-btn active" data-range="retained" aria-pressed="true">Retained</button>
+              <button type="button" class="trend-range-btn" data-range="1h" aria-pressed="false">1h</button>
+              <button type="button" class="trend-range-btn" data-range="24h" aria-pressed="false">24h</button>
+              <button type="button" class="trend-range-btn" data-range="7d" aria-pressed="false">7d</button>
+              <button type="button" class="trend-range-btn" data-range="30d" aria-pressed="false">30d</button>
+            </div>
+          </div>
+          <div class="trends-summary" id="trends-summary">
+            <span><strong id="trends-total-req">0</strong> requests</span>
+            <span><strong id="trends-error-rate">0.0%</strong> errors</span>
+            <span><strong id="trends-bots">0</strong> bots</span>
+            <span><strong id="trends-threats">0</strong> matches</span>
+            <span><strong id="trends-bytes">0 B</strong> bandwidth</span>
+            <span class="badge badge-4xx" id="trends-storage-badge">Retained sample</span>
+          </div>
+          <div class="chart-canvas-wrap">
+            <canvas id="trendsChart" role="img" aria-label="Stacked HTTP status counts and signature matches over time"></canvas>
+          </div>
+        </div>
       </div>
     </section>
 

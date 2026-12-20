@@ -9,6 +9,8 @@
   let incidentWorkspace = null;
   let accessCenter = null;
   let ruleCatalog = [];
+  let trendRange = 'retained';
+  let trendBusy = false;
   const cooldowns = new Map();
   const history = Array(60).fill(0);
   const storage = {
@@ -47,6 +49,90 @@
   const trafficChart = new Chart($('trafficChart'), {type: 'line', data: {labels: Array.from({length: 60}, (_, i) => String(i - 59) + 's'), datasets: [{label: 'Live requests / second', data: history, borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,.09)', borderWidth: 2, pointRadius: 0, fill: true, tension: .3}]}, options: {...options, scales: {y: {beginAtZero: true, ticks: {precision: 0}}, x: {ticks: {maxTicksLimit: 6}, grid: {display: false}}}}});
   const statusChart = new Chart($('statusChart'), {type: 'doughnut', data: {labels: ['2xx','3xx','4xx','5xx'], datasets: [{data: [0,0,0,0], backgroundColor: ['#34d399','#818cf8','#fbbf24','#fb7185'], borderWidth: 0}]}, options: {...options, cutout: '72%', plugins: {legend: {position: 'bottom', labels: {boxWidth: 10, padding: 18}}}}});
   const methodChart = new Chart($('methodChart'), {type: 'bar', data: {labels: ['GET','POST','PUT','DELETE','HEAD','OTHER'], datasets: [{data: [0,0,0,0,0,0], backgroundColor: '#38bdf8', borderRadius: 4}]}, options: {...options, indexAxis: 'y', scales: {x: {beginAtZero: true, ticks: {precision: 0}}, y: {grid: {display: false}}}}});
+  const trendsChart = new Chart($('trendsChart'), {type: 'bar', data: {labels: [], datasets: [
+    {label: '2xx', data: [], backgroundColor: '#34d399', stack: 'status', borderRadius: 2},
+    {label: '3xx', data: [], backgroundColor: '#818cf8', stack: 'status', borderRadius: 2},
+    {label: '4xx', data: [], backgroundColor: '#fbbf24', stack: 'status', borderRadius: 2},
+    {label: '5xx', data: [], backgroundColor: '#fb7185', stack: 'status', borderRadius: 2},
+    {label: 'Matches', data: [], type: 'line', borderColor: '#f43f5e', backgroundColor: 'rgba(244,63,94,.18)', borderWidth: 2, pointRadius: 1.5, tension: .25, fill: false, yAxisID: 'y'}
+  ]}, options: {...options, scales: {x: {stacked: true, ticks: {maxTicksLimit: 10}, grid: {display: false}}, y: {stacked: true, beginAtZero: true, ticks: {precision: 0}}}, plugins: {legend: {display: true, position: 'bottom', labels: {boxWidth: 10, padding: 14}}}}});
+  function formatBucketLabel(unixSec, range) {
+    const d = new Date(unixSec * 1000);
+    if (range === '30d') return d.toLocaleDateString([], {month: 'short', day: 'numeric'});
+    if (range === '7d') return d.toLocaleDateString([], {weekday: 'short', hour: '2-digit', hour12: false});
+    return d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hour12: false});
+  }
+  function updateTrendsChart(labels, s2, s3, s4, s5, threats, totals, subtitle, badgeText, persistent) {
+    trendsChart.data.labels = labels;
+    trendsChart.data.datasets[0].data = s2;
+    trendsChart.data.datasets[1].data = s3;
+    trendsChart.data.datasets[2].data = s4;
+    trendsChart.data.datasets[3].data = s5;
+    trendsChart.data.datasets[4].data = threats;
+    trendsChart.update('none');
+    set('trends-total-req', (totals.requests || 0).toLocaleString());
+    set('trends-error-rate', Number(totals.error_rate || 0).toFixed(1) + '%');
+    set('trends-bots', (totals.bots || 0).toLocaleString());
+    set('trends-threats', (totals.threats || 0).toLocaleString());
+    set('trends-bytes', bytes(totals.bytes || 0));
+    set('trends-subtitle', subtitle);
+    set('trends-storage-badge', badgeText);
+    $('trends-storage-badge').className = 'badge ' + (persistent ? 'badge-2xx' : 'badge-4xx');
+  }
+  function renderRetainedTimeline() {
+    const map = new Map();
+    const totals = {requests: 0, errors: 0, bots: 0, threats: 0, bytes: 0};
+    for (const ev of state.access) {
+      const ms = C.timestamp(ev.time);
+      if (!ms) continue;
+      const min = Math.floor(ms / 60000) * 60;
+      const b = map.get(min) || {t: min, s2: 0, s3: 0, s4: 0, s5: 0, threats: 0};
+      const cat = Math.floor(ev.status / 100);
+      if (cat === 2) b.s2++; else if (cat === 3) b.s3++; else if (cat === 4) { b.s4++; totals.errors++; } else if (cat === 5) { b.s5++; totals.errors++; }
+      if (ev.threat_score > 0) { b.threats++; totals.threats++; }
+      if (ev.is_bot) totals.bots++;
+      totals.requests++; totals.bytes += Number(ev.bytes) || 0;
+      map.set(min, b);
+    }
+    const items = [...map.values()].sort((a, b) => a.t - b.t).slice(-60);
+    totals.error_rate = totals.requests ? (totals.errors * 100 / totals.requests) : 0;
+    updateTrendsChart(
+      items.map(b => formatBucketLabel(b.t, '1h')),
+      items.map(b => b.s2), items.map(b => b.s3), items.map(b => b.s4), items.map(b => b.s5), items.map(b => b.threats),
+      totals, 'Per-minute status breakdown (retained sample, last 60 active minutes)', 'Retained sample', false
+    );
+  }
+  async function loadTrends(range = trendRange) {
+    trendRange = range;
+    document.querySelectorAll('.trend-range-btn').forEach(btn => {
+      const active = btn.dataset.range === range;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    if (range === 'retained') return renderRetainedTimeline();
+    if (trendBusy || expired) return;
+    trendBusy = true;
+    try {
+      const data = await api('/api/trends?range=' + encodeURIComponent(range));
+      const buckets = data.buckets || [];
+      const labels = {
+        '1h': 'Last 60 minutes (1-minute buckets)',
+        '24h': 'Last 24 hours (15-minute buckets)',
+        '7d': 'Last 7 days (hourly buckets)',
+        '30d': 'Last 30 days (daily UTC buckets)'
+      };
+      updateTrendsChart(
+        buckets.map(b => formatBucketLabel(b.t, range)),
+        buckets.map(b => b.s2xx), buckets.map(b => b.s3xx), buckets.map(b => b.s4xx), buckets.map(b => b.s5xx), buckets.map(b => b.threats),
+        data.totals || {}, labels[range] + ' · Aggregate counters only', data.persistent ? 'Persisted (0600)' : 'Memory only', Boolean(data.persistent)
+      );
+    } catch (err) {
+      set('trends-subtitle', err.message || 'Could not load trends.');
+    } finally {
+      trendBusy = false;
+    }
+  }
+  document.querySelectorAll('.trend-range-btn').forEach(btn => btn.addEventListener('click', () => loadTrends(btn.dataset.range)));
   function applyTheme(value) { theme = ['cyberpunk','matrix','nordic'].includes(value) ? value : 'nordic'; document.documentElement.dataset.theme = theme; $('theme-selector').value = theme; storage.set('theme_v3', theme); trafficChart.data.datasets[0].borderColor = theme === 'matrix' ? '#4ade80' : theme === 'cyberpunk' ? '#a78bfa' : '#38bdf8'; trafficChart.update('none'); }
   applyTheme(theme);
   $('theme-selector').addEventListener('change', e => applyTheme(e.target.value));
@@ -181,8 +267,9 @@
     set('total-requests', stats.requests.toLocaleString()); set('total-errors', stats.errors.toLocaleString()); set('error-rate', (stats.requests ? stats.errors / stats.requests * 100 : 0).toFixed(1) + '%'); set('bandwidth-total', bytes(stats.bytes)); set('unique-ips', stats.ips.size); set('bot-count', stats.bots); set('bot-pct', (stats.requests ? stats.bots / stats.requests * 100 : 0).toFixed(0) + '%'); set('threat-counter', stats.threats); set('threat-types-count', stats.tags.size); set('attackers-total', stats.attackers.size);
     statusChart.data.datasets[0].data = stats.statuses; methodChart.data.datasets[0].data = stats.methods;
     statusChart.update('none'); methodChart.update('none');
+    if (trendRange === 'retained') renderRetainedTimeline();
   }
-  function activateTab(id, focus = false) { document.querySelector('.app-wrapper').dataset.activeTab = id; document.querySelectorAll('.tab-btn').forEach(button => { const active = button.dataset.tab === id; button.classList.toggle('active', active); button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1; if (active && focus) button.focus(); }); document.querySelectorAll('.tab-content').forEach(panel => panel.classList.toggle('active', panel.id === id)); if (id === 'tab-access') accessCenter?.load(); if (id === 'tab-security') loadRulesCatalog(); render(); [trafficChart, statusChart, methodChart].forEach(chart => chart.resize()); }
+  function activateTab(id, focus = false) { document.querySelector('.app-wrapper').dataset.activeTab = id; document.querySelectorAll('.tab-btn').forEach(button => { const active = button.dataset.tab === id; button.classList.toggle('active', active); button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1; if (active && focus) button.focus(); }); document.querySelectorAll('.tab-content').forEach(panel => panel.classList.toggle('active', panel.id === id)); if (id === 'tab-access') accessCenter?.load(); if (id === 'tab-security') loadRulesCatalog(); if (id === 'tab-charts' && trendRange !== 'retained') loadTrends(trendRange); render(); [trafficChart, statusChart, methodChart, trendsChart].forEach(chart => chart.resize()); }
   document.querySelectorAll('.tab-btn').forEach(button => button.addEventListener('click', () => activateTab(button.dataset.tab)));
   $('tabs').addEventListener('keydown', event => { const buttons = [...document.querySelectorAll('.tab-btn')], index = buttons.indexOf(document.activeElement); if (index < 0) return; let next = index; if (event.key === 'ArrowRight') next = (index + 1) % buttons.length; else if (event.key === 'ArrowLeft') next = (index - 1 + buttons.length) % buttons.length; else if (event.key === 'Home') next = 0; else if (event.key === 'End') next = buttons.length - 1; else return; event.preventDefault(); activateTab(buttons[next].dataset.tab, true); });
 
@@ -282,6 +369,7 @@
   }
   $('refresh-health').addEventListener('click', refreshOverview);
   setInterval(refreshOverview, 30000);
+  setInterval(() => { if (trendRange !== 'retained' && document.querySelector('#tab-charts').classList.contains('active')) loadTrends(trendRange); }, 60000);
   setInterval(() => { if (state.dirty) render(); }, 250);
   setInterval(() => {
     const rps = state.rps, rateBytes = state.bytes; state.rps = 0; state.bytes = 0; state.peak = Math.max(state.peak, rps); set('rps-counter', state.paused || state.replay ? '—' : rps); set('rps-peak', state.peak); set('bandwidth-rate', state.paused || state.replay ? '—' : bytes(rateBytes) + '/s'); if (!state.paused && !state.replay) { history.shift(); history.push(rps); trafficChart.update('none'); } renderMetrics();

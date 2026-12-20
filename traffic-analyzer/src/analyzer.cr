@@ -10,6 +10,7 @@ require "./security"
 require "./security_center"
 require "./detection"
 require "./telemetry"
+require "./trends"
 
 # --- Models & Parsers ---
 
@@ -666,6 +667,7 @@ SESSION_MANAGER = SessionManager.new
 TOTP_VERIFIER   = Totp::Verifier.new
 MFA_CHALLENGES  = MfaChallengeManager.new
 AUTH_AUDIT      = AuthAuditLog.new(AppPaths.state_dir)
+TRENDS_STORE    = TrendsStore.new(AppPaths.state_dir)
 
 # --- WebSocket Hub with Dead Socket Cleanup & Heartbeat ---
 
@@ -874,6 +876,7 @@ def start_worker_pool(num_workers = 3)
           else
             if access_event = LogParser.parse_access(trimmed)
               PipelineHealth.record(true)
+              TRENDS_STORE.record(LogParser.event_time(access_event.time), access_event.status, access_event.bytes, access_event.is_bot, access_event.threat_score > 0)
               ACCESS_BUFFER.push(access_event)
               WS_HUB.broadcast(access_event.to_json)
 
@@ -1017,6 +1020,7 @@ unless ENV["CRYSTAL_ENV"]? == "test"
       MFA_CHALLENGES.prune
       RATE_LIMITER.prune
       VELOCITY_TRACKER.prune
+      TRENDS_STORE.save_if_dirty
     end
   end
 end
@@ -1287,6 +1291,15 @@ get "/api/overview" do |env|
   TelemetryOverview.snapshot.to_json
 end
 
+get "/api/trends" do |env|
+  env.response.content_type = "application/json"
+  range = env.params.query["range"]? || "24h"
+  unless TrendsStore::VALID_RANGES.includes?(range)
+    halt env, status_code: 400, response: ({error: "Invalid range; use 1h, 24h, 7d or 30d"}.to_json)
+  end
+  TRENDS_STORE.snapshot(range).to_json
+end
+
 get "/api/threats" do |env|
   env.response.content_type = "application/json"
   {
@@ -1426,6 +1439,10 @@ unless ENV["CRYSTAL_ENV"]? == "test"
     exit 0
   end
   SecurityPolicy.validate_configuration!
+  Signal::TERM.trap do
+    TRENDS_STORE.save_if_dirty
+    exit 0
+  end
   AUTH_AUDIT.record("server_started", "local", "mfa=#{Totp.enabled?} persistent=#{AUTH_AUDIT.persistent?}")
   preseed_buffers
   start_worker_pool(3)

@@ -1407,3 +1407,12 @@ kbd { padding: 2px 5px; border: 1px solid var(--border-color); border-radius: 4p
 .rule-card-desc { font-size: .82rem; color: var(--text-secondary); line-height: 1.5; }
 .rule-hits { font-size: .8rem; color: var(--text-muted); font-weight: 600; }
 .rule-hits.active { color: #fda4af; }
+
+/* Persistent traffic trends */
+.trends-header { align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.trend-ranges { display: inline-flex; gap: 4px; flex-wrap: wrap; padding: 3px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-color); }
+.trend-range-btn { border: none; background: transparent; color: var(--text-secondary); padding: 6px 12px; border-radius: 7px; font-size: .8125rem; font-weight: 600; cursor: pointer; min-height: 32px; }
+.trend-range-btn:hover { color: var(--text-primary); background: rgba(255, 255, 255, .05); }
+.trend-range-btn.active { background: var(--accent-color); color: #ffffff; }
+.trends-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-bottom: 14px; font-size: .85rem; color: var(--text-secondary); }
+.trends-summary strong { color: var(--text-primary); font-variant-numeric: tabular-nums; }
