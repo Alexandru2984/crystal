@@ -47,7 +47,7 @@
   function applyTheme(value) { theme = ['cyberpunk','matrix','nordic'].includes(value) ? value : 'nordic'; document.documentElement.dataset.theme = theme; $('theme-selector').value = theme; storage.set('theme_v3', theme); trafficChart.data.datasets[0].borderColor = theme === 'matrix' ? '#4ade80' : theme === 'cyberpunk' ? '#a78bfa' : '#38bdf8'; trafficChart.update('none'); }
   applyTheme(theme);
   $('theme-selector').addEventListener('change', e => applyTheme(e.target.value));
-  function soundUI() { $('icon-sound-on').style.display = sound ? 'block' : 'none'; $('icon-sound-off').style.display = sound ? 'none' : 'block'; $('btn-sound').setAttribute('aria-pressed', String(sound)); $('btn-sound').title = sound ? 'Mute alerts' : 'Enable alert sounds'; }
+  function soundUI() { $('icon-sound-on').hidden = !sound; $('icon-sound-off').hidden = sound; $('btn-sound').setAttribute('aria-pressed', String(sound)); $('btn-sound').title = sound ? 'Mute alerts' : 'Enable alert sounds'; }
   soundUI();
   $('btn-sound').addEventListener('click', async () => { sound = !sound; storage.set('sound_v3', sound); soundUI(); if (sound) { try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); await audio.resume(); beep(); } catch { toast('Audio is unavailable in this browser.'); } } });
 
@@ -65,7 +65,7 @@
     const connected = socket?.readyState === WebSocket.OPEN;
     $('connection-dot').className = 'status-dot ' + (state.paused || state.replay ? 'paused' : connected ? '' : 'offline');
     set('connection-text', state.replay ? 'Replaying' : state.paused ? 'Paused' : connected ? 'Live' : attempts ? 'Reconnecting…' : 'Connecting…');
-    $('icon-pause').style.display = state.paused ? 'none' : 'block'; $('icon-play').style.display = state.paused ? 'block' : 'none'; set('label-pause', state.paused ? 'Resume' : 'Pause'); $('btn-pause').setAttribute('aria-pressed', String(state.paused));
+    $('icon-pause').hidden = state.paused; $('icon-play').hidden = !state.paused; set('label-pause', state.paused ? 'Resume' : 'Pause'); $('btn-pause').setAttribute('aria-pressed', String(state.paused));
   }
   function connect() {
     clearTimeout(retryTimer);
@@ -201,8 +201,8 @@
       .filter(element => element.getClientRects().length > 0 && closed.every(detail => !detail.contains(element) || detail.querySelector(':scope > summary') === element));
   }
   let previousFocus;
-  function showModal(id) { previousFocus = document.activeElement; $(id).style.display = 'flex'; $(id).setAttribute('aria-hidden', 'false'); document.body.classList.add('dialog-open'); $(id).querySelector('button')?.focus(); }
-  function closeModal(id) { $(id).style.display = 'none'; $(id).setAttribute('aria-hidden', 'true'); document.body.classList.remove('dialog-open'); (previousFocus?.isConnected ? previousFocus : document.querySelector('.tab-btn[aria-selected="true"]'))?.focus({preventScroll: true}); }
+  function showModal(id) { previousFocus = document.activeElement; $(id).hidden = false; $(id).setAttribute('aria-hidden', 'false'); document.body.classList.add('dialog-open'); $(id).querySelector('button')?.focus(); }
+  function closeModal(id) { $(id).hidden = true; $(id).setAttribute('aria-hidden', 'true'); document.body.classList.remove('dialog-open'); (previousFocus?.isConnected ? previousFocus : document.querySelector('.tab-btn[aria-selected="true"]'))?.focus({preventScroll: true}); }
   let currentIp = '';
   async function inspectIp(ip) {
     currentIp = ip; const request = ++modalRequest;
@@ -221,7 +221,7 @@
   $('btn-copy-report').addEventListener('click', () => copy($('report-content-text').textContent));
   $('btn-download-report').addEventListener('click', () => download($('report-content-text').textContent, 'crystal-incident-' + Date.now() + '.md', 'text/markdown'));
   document.addEventListener('keydown', event => {
-    const modal = [...document.querySelectorAll('.modal-backdrop')].find(el => el.style.display === 'flex');
+    const modal = [...document.querySelectorAll('.modal-backdrop')].find(el => !el.hidden);
     if (event.key === 'Escape' && modal) { closeModal(modal.id); return; }
     if (event.key === 'Tab' && modal) {
       const focusable = focusableElements(modal);

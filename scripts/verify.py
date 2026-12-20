@@ -76,8 +76,12 @@ def checks(port, log_path):
     cookie = cookie_header.split(';')[0]
     status, headers, body = request(port, 'GET', '/', cookie=cookie)
     assert status == 200
-    assert 'no-store' in headers['Cache-Control']
+    assert 'no-store' in headers['Cache-Control'] and 'no-transform' in headers['Cache-Control']
     assert "script-src 'self';" in headers['Content-Security-Policy']
+    assert "style-src 'self';" in headers['Content-Security-Policy']
+    assert 'unsafe-inline' not in headers['Content-Security-Policy']
+    assert headers.get('Cross-Origin-Opener-Policy') == 'same-origin'
+    assert headers.get('Cross-Origin-Resource-Policy') == 'same-origin'
     assert b'analytics.micutu.com' not in body
     assert request(port, 'GET', '/api/ip/not-an-ip', cookie=cookie)[0] == 400
     assert request(port, 'GET', '/logout', cookie=cookie)[0] in (404, 405)
@@ -101,6 +105,8 @@ def checks(port, log_path):
     for _, stream in extra_sockets:
         assert frame(stream)[0] == 1
     assert request(port, 'GET', '/live', cookie=cookie, extra=upgrade)[0] == 503
+    # Anonymous callers must receive 401 rather than learning the viewer count.
+    assert request(port, 'GET', '/live', extra=upgrade)[0] == 401
     for transport, stream in extra_sockets:
         stream.close()
         transport.close()
@@ -141,6 +147,19 @@ def checks(port, log_path):
         assert request(port, 'POST', '/login', {'username': 'wrong', 'password': 'wrong'}, extra={'X-Real-IP': '192.0.2.200'})[0] == 401
     status, headers, _ = request(port, 'POST', '/login', {'username': 'wrong', 'password': 'wrong'}, extra={'X-Real-IP': '192.0.2.200', 'CF-Connecting-IP': '192.0.2.201', 'X-Forwarded-For': '192.0.2.202'})
     assert status == 429 and int(headers['Retry-After']) > 0
+    # IPv6 hosts rotating inside a single /64 must share one throttle bucket.
+    for index in range(5):
+        assert request(port, 'POST', '/login', {'username': 'wrong', 'password': 'wrong'}, extra={'X-Real-IP': f'2001:db8:abcd:1::{index + 1}'})[0] == 401
+    assert request(port, 'POST', '/login', {'username': 'wrong', 'password': 'wrong'}, extra={'X-Real-IP': '2001:db8:abcd:1::ff'})[0] == 429
+    # Re-authenticating with an existing session cookie must rotate and revoke the old one.
+    s1, h1, _ = request(port, 'POST', '/login', {'username': 'fixture', 'password': 'fixture-password-only'})
+    old_cookie = h1['Set-Cookie'].split(';')[0]
+    s2, h2, _ = request(port, 'POST', '/login', {'username': 'fixture', 'password': 'fixture-password-only'}, cookie=old_cookie)
+    new_cookie = h2['Set-Cookie'].split(';')[0]
+    assert s1 == 302 and s2 == 302 and old_cookie != new_cookie
+    assert request(port, 'GET', '/api/overview', cookie=old_cookie)[0] == 401
+    assert request(port, 'GET', '/api/overview', cookie=new_cookie)[0] == 200
+    assert request(port, 'POST', '/logout', cookie=new_cookie)[0] == 302
     print('HTTP/WebSocket: authentication, origin, cookies, limits, redaction, live tail and logout revocation passed.', flush=True)
 
 

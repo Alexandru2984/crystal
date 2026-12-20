@@ -37,6 +37,23 @@ module SecurityPolicy
   def self.allowed_origin?(request : HTTP::Request) : Bool
     request.headers["Origin"]? == ORIGIN
   end
+
+  # A single IPv6 host usually controls a whole /64, so per-address throttling
+  # would let it rotate addresses indefinitely. IPv4-mapped addresses collapse
+  # to their IPv4 form so both notations share one bucket.
+  def self.throttle_key(ip : String) : String
+    if fields = Socket::IPAddress.parse_v6_fields?(ip)
+      if (0..4).all? { |index| fields[index] == 0 } && fields[5] == 0xffff
+        return "#{fields[6] >> 8}.#{fields[6] & 0xff}.#{fields[7] >> 8}.#{fields[7] & 0xff}"
+      end
+      return (0..3).map { |index| fields[index].to_s(16) }.join(':') + "::/64"
+    end
+    ip
+  end
+
+  def self.public_host : String
+    URI.parse(ORIGIN).host || "localhost"
+  end
 end
 
 module TelemetryPrivacy
@@ -68,17 +85,25 @@ end
 class SecurityHandler
   include HTTP::Handler
 
+  CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
   def call(context : HTTP::Server::Context)
     env = context
     headers = env.response.headers
-    headers["Cache-Control"] = "no-store, private"
+    # The application is the single source of these headers; the dedicated
+    # Nginx vhost only adds HSTS. no-transform stops Cloudflare script injection.
+    headers["Cache-Control"] = "no-store, private, no-transform"
     headers["Pragma"] = "no-cache"
     headers["X-Content-Type-Options"] = "nosniff"
     headers["X-Frame-Options"] = "DENY"
     headers["Referrer-Policy"] = "same-origin"
     headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
-    headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-    headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    headers["Permissions-Policy"] = "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()"
+    headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    headers["Origin-Agent-Cluster"] = "?1"
+    headers["X-Permitted-Cross-Domain-Policies"] = "none"
+    headers["Content-Security-Policy"] = CSP
     path = env.request.path
     unless path.starts_with?("/") && /\A[A-Z]+\z/.matches?(env.request.method)
       return reject(env, 400, "Malformed request")
@@ -92,7 +117,6 @@ class SecurityHandler
     end
     if path == "/live"
       return reject(env, 403, "Forbidden origin") unless SecurityPolicy.allowed_origin?(env.request)
-      return reject(env, 503, "Viewer capacity reached") if WS_HUB.size >= SecurityPolicy::MAX_VIEWERS
     end
     unless SecurityPolicy::PUBLIC_PATHS.includes?(path)
       token = env.request.cookies[SecurityPolicy::COOKIE]?.try(&.value)
@@ -104,6 +128,10 @@ class SecurityHandler
         headers["Location"] = "/login"
         return
       end
+    end
+    # Capacity is only disclosed to authenticated operators.
+    if path == "/live" && WS_HUB.size >= SecurityPolicy::MAX_VIEWERS
+      return reject(env, 503, "Viewer capacity reached")
     end
     call_next(env)
   end

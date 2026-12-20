@@ -38,6 +38,36 @@ describe SecurityPolicy do
     SecurityPolicy.allowed_origin?(request).should be_false
     SecurityPolicy::PUBLIC_PATHS.includes?("/health/private").should be_false
   end
+
+  it "groups IPv6 addresses by /64 and unwraps IPv4-mapped addresses for throttling" do
+    SecurityPolicy.throttle_key("2001:db8:1:2::1").should eq("2001:db8:1:2::/64")
+    SecurityPolicy.throttle_key("2001:db8:1:2:ffff::99").should eq("2001:db8:1:2::/64")
+    SecurityPolicy.throttle_key("2001:db8:1:3::1").should eq("2001:db8:1:3::/64")
+    SecurityPolicy.throttle_key("::ffff:192.0.2.10").should eq("192.0.2.10")
+    SecurityPolicy.throttle_key("192.0.2.10").should eq("192.0.2.10")
+  end
+end
+
+describe RateLimiter do
+  it "prunes expired entries instead of blindly locking out new clients when full" do
+    limiter = RateLimiter.new(max_attempts: 2, window: 1.millisecond, lockout: 1.millisecond)
+    4096.times { |i| limiter.record_failure("192.0.2.#{i % 256}.#{i // 256}") }
+    sleep 5.milliseconds
+    limiter.check("203.0.113.9").should eq({false, 0})
+    limiter.record_failure("203.0.113.9")
+    limiter.size.should eq(1)
+  end
+end
+
+describe IpProfileManager do
+  it "preserves parsed log timestamps instead of overwriting them with wall clock time" do
+    manager = IpProfileManager.new(capacity: 4)
+    earlier = Time.utc(2026, 11, 5, 1, 35, 16)
+    manager.record("192.0.2.55", "/", 200, "Mozilla", ThreatEvaluation.new, earlier)
+    profile = manager.get_profile("192.0.2.55").not_nil!
+    profile.first_seen.should eq("2026-11-05 01:35:16 UTC")
+    profile.last_seen.should eq("2026-11-05 01:35:16 UTC")
+  end
 end
 
 describe SessionManager do

@@ -2,6 +2,8 @@ require "kemal"
 require "json"
 require "socket"
 require "crypto/bcrypt/password"
+require "crypto/subtle"
+require "html"
 require "random/secure"
 require "uri"
 require "./security"
@@ -297,8 +299,7 @@ class IpProfileManager
     @mutex = Mutex.new
   end
 
-  def record(ip : String, path : String, status : Int32, user_agent : String, threat : ThreatEvaluation)
-    now = Time.utc
+  def record(ip : String, path : String, status : Int32, user_agent : String, threat : ThreatEvaluation, at : Time = Time.utc)
     @mutex.synchronize do
       data = @profiles.delete(ip) || begin
         if @profiles.size >= @capacity
@@ -306,14 +307,16 @@ class IpProfileManager
           @evictions += 1
         end
         d = InternalData.new(ip)
-        d.first_seen = now
+        d.first_seen = at
+        d.last_seen = at
         @profiles[ip] = d
         d
       end
 
       @profiles[ip] = data
       data.total_requests += 1
-      data.last_seen = now
+      data.first_seen = at if at < data.first_seen
+      data.last_seen = at if at > data.last_seen
       if status >= 400
         data.total_errors += 1
       end
@@ -426,7 +429,7 @@ module LogParser
       path = TelemetryPrivacy.url(path)
       referer = TelemetryPrivacy.url(referer)
       ua = TelemetryPrivacy.error(ua)[0, 512]
-      IP_PROFILE_MANAGER.record(m[1], path, status, ua, threat)
+      IP_PROFILE_MANAGER.record(m[1], path, status, ua, threat, event_time(m[2]))
 
       AccessEvent.new(
         ip: m[1],
@@ -447,6 +450,13 @@ module LogParser
     end
   end
 
+  # Seeded history keeps its real timestamps; future skew is clamped to now.
+  def self.event_time(value : String) : Time
+    now = Time.utc
+    parsed = Time.parse(value, "%d/%b/%Y:%H:%M:%S %z", Time::Location::UTC) rescue now
+    parsed > now ? now : parsed
+  end
+
   def self.parse_error(line : String) : ErrorEvent
     if m = ERROR_REGEX.match(line)
       time_str = m[1]
@@ -456,7 +466,7 @@ module LogParser
       server = SERVER_REGEX.match(detail).try &.[1]?
       ErrorEvent.new(time: time_str, level: level, message: detail, client: client, server: server)
     else
-      ErrorEvent.new(time: Time.utc.to_s, level: "error", message: TelemetryPrivacy.error(line))
+      ErrorEvent.new(time: Time.utc.to_s("%Y/%m/%d %H:%M:%S"), level: "error", message: TelemetryPrivacy.error(line))
     end
   end
 end
@@ -522,7 +532,6 @@ class RateLimiter
           return {false, 0}
         end
       end
-      return {true, 60} if !@attempts.has_key?(ip) && @attempts.size >= 4096
       {false, 0}
     end
   end
@@ -530,7 +539,12 @@ class RateLimiter
   def record_failure(ip : String)
     now = Time.utc
     @mutex.synchronize do
-      return if !@attempts.has_key?(ip) && @attempts.size >= 4096
+      if !@attempts.has_key?(ip) && @attempts.size >= 4096
+        prune_locked(now)
+        # A full table must not lock out every new client: the aggregate
+        # login budget still bounds total password-hashing work.
+        return if @attempts.size >= 4096
+      end
       att = @attempts[ip]?
       if att.nil? || ((now - att.first_attempt) > @window)
         @attempts[ip] = Attempt.new(count: 1, first_attempt: now, blocked_until: nil)
@@ -548,13 +562,19 @@ class RateLimiter
 
   def prune
     now = Time.utc
-    @mutex.synchronize do
-      @attempts.reject! do |_, att|
-        if blocked = att.blocked_until
-          now >= blocked
-        else
-          (now - att.first_attempt) > @window
-        end
+    @mutex.synchronize { prune_locked(now) }
+  end
+
+  def size : Int32
+    @mutex.synchronize { @attempts.size }
+  end
+
+  private def prune_locked(now : Time)
+    @attempts.reject! do |_, att|
+      if blocked = att.blocked_until
+        now >= blocked
+      else
+        (now - att.first_attempt) > @window
       end
     end
   end
@@ -767,6 +787,14 @@ def client_ip(env : HTTP::Server::Context) : String
   SecurityPolicy.client_ip(env.request)
 end
 
+LOGIN_MESSAGE_SLOT = %{<div class="error-msg" id="error-msg" role="alert"></div>}
+
+def login_page(message : String? = nil) : String
+  html = File.read("./src/login.html")
+  return html unless message
+  html.sub(LOGIN_MESSAGE_SLOT, %{<div class="error-msg visible" id="error-msg" role="alert">#{HTML.escape(message)}</div>})
+end
+
 # --- Concurrency Pipeline: CSP Channels in Crystal ---
 
 LOG_CHANNEL = Channel(Tuple(String, Bool)).new(512)
@@ -967,28 +995,28 @@ get "/login" do |env|
   end
 
   env.response.content_type = "text/html; charset=utf-8"
-  File.read("./src/login.html")
+  login_page
 end
 
 post "/login" do |env|
   ip = client_ip(env)
-  blocked, remaining = RATE_LIMITER.check(ip)
+  throttle = SecurityPolicy.throttle_key(ip)
+  blocked, remaining = RATE_LIMITER.check(throttle)
 
   if blocked
-    app_log "Login blocked for IP #{ip} (cooldown remaining: #{remaining}s)"
+    app_log "Login blocked for #{throttle} (cooldown remaining: #{remaining}s)"
     env.response.status_code = 429
     env.response.headers["Retry-After"] = remaining.to_s
     env.response.content_type = "text/html; charset=utf-8"
-    msg = "Too many failed attempts. Try again in #{remaining} seconds."
-    next File.read("./src/login.html")
-      .sub(%{<div class="error-msg" id="error-msg">Invalid username or password.</div>},
-        %{<div class="error-msg" id="error-msg" style="display:block;">#{msg}</div>})
+    next login_page("Too many failed attempts. Try again in #{remaining} seconds.")
   end
 
   global_blocked, global_retry = LOGIN_BUDGET.check("login")
   if global_blocked
+    env.response.status_code = 429
     env.response.headers["Retry-After"] = global_retry.to_s
-    halt env, status_code: 429, response: "Login temporarily rate limited"
+    env.response.content_type = "text/html; charset=utf-8"
+    next login_page("Sign-in is temporarily rate limited. Try again in #{global_retry} seconds.")
   end
   LOGIN_BUDGET.record_failure("login")
   username = env.params.body["username"]?
@@ -1001,27 +1029,29 @@ post "/login" do |env|
 
   if admin_user && admin_hash && (pw = password) && pw.bytesize <= 72 && pw.bytesize > 0
     begin
+      # bcrypt always runs, so response time does not reveal the username.
       valid_password = Crypto::Bcrypt::Password.new(admin_hash).verify(pw)
-      authenticated = valid_password && username == admin_user
+      valid_user = Crypto::Subtle.constant_time_compare(username.to_s, admin_user)
+      authenticated = valid_password && valid_user
     rescue
       authenticated = false
     end
   end
 
   if authenticated
-    RATE_LIMITER.record_success(ip)
+    RATE_LIMITER.record_success(throttle)
+    # Never keep a pre-login token alive alongside the new session.
+    SESSION_MANAGER.destroy(env.request.cookies[SecurityPolicy::COOKIE]?.try(&.value))
     token = SESSION_MANAGER.create(username.to_s, ip, user_agent)
     env.response.cookies << HTTP::Cookie.new(SecurityPolicy::COOKIE, token, path: "/", http_only: true, secure: true, extension: "SameSite=Strict")
     app_log "auth_success ip=#{ip}"
     env.redirect "/"
   else
-    RATE_LIMITER.record_failure(ip)
+    RATE_LIMITER.record_failure(throttle)
     app_log "auth_failure ip=#{ip}"
     env.response.status_code = 401
     env.response.content_type = "text/html; charset=utf-8"
-    File.read("./src/login.html")
-      .sub(%{<div class="error-msg" id="error-msg">},
-        %{<div class="error-msg" id="error-msg" style="display:block;">})
+    login_page("Invalid username or password.")
   end
 end
 
@@ -1074,7 +1104,7 @@ get "/api/report" do |env|
   String.build do |io|
     io.puts "# Crystal Traffic & Security Incident Report"
     io.puts "**Generated at:** `#{now_str}`"
-    io.puts "**Host:** `crystal.micutu.com`"
+    io.puts "**Host:** `#{TelemetryPrivacy.markdown(SecurityPolicy.public_host)}`"
     io.puts "**Current DEFCON Level:** `DEFCON #{DEFCON_MONITOR.current_level}`"
     io.puts ""
     io.puts "## 1. Executive Summary"

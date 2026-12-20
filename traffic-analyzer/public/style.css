@@ -933,6 +933,7 @@ body {
 .error-message { color: #ff8a80; word-break: break-all; }
 
 /* Modals */
+[hidden] { display: none !important; }
 .modal-backdrop {
   position: fixed;
   inset: 0;
