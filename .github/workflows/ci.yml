@@ -48,6 +48,8 @@ jobs:
         run: |
           npm test
           npm run check
+      - name: Static CSP, SEO and proxy configuration checks
+        run: python3 scripts/check_static.py
       - name: Deployment activation and rollback regressions
         run: python3 scripts/test_deploy.py
       - name: Build release

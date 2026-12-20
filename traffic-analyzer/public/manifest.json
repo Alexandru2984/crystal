@@ -1,7 +1,7 @@
 {
-  "name": "Crystal Traffic Analyzer",
+  "name": "Crystal Traffic 4.0",
   "short_name": "Crystal Traffic",
-  "description": "Private traffic monitoring and investigation workspace",
+  "description": "Self-hosted Nginx traffic telemetry, passive threat radar and interactive synthetic demo",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0b1120",

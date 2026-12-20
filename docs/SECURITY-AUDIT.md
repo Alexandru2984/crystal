@@ -59,3 +59,27 @@ Remaining work is explicit: this is a single-admin, in-memory, heuristic observe
 The new workspace derives clusters locally from at most 1,000 already-authorized retained events. It introduces no incident-write API or persistent notes store. The only server route policy change is the exact static asset allowlist entry for `/incidents.js`. Triage/notes are bounded to 200 in-tab entries of 1,000 characters; detailed captured evidence is limited to 100 requests and summary timelines to 60 buckets. Displayed evidence and notes use DOM text/value APIs, never HTML interpolation.
 
 Default summary exports omit IPs, URL paths/query keys, absolute event times, user agents, referrers, notes and incident identifiers; methods/signatures are reduced to known labels to avoid leaking arbitrary log text. Detailed exports are an explicit separate action and still may contain sensitive paths or notes. Summaries are not a guarantee of anonymity or cryptographic evidence provenance. Browser regressions exercise malicious-looking notes, no note persistence in localStorage, immutable open snapshots, summary/private export separation, reopening resolved clusters, keyboard focus with collapsed details and 28 panel/viewport combinations. Invalid calendar dates are rejected before correlation rather than normalized by JavaScript into another date.
+
+
+## Round 2 security review and remediation (4.0)
+
+Reviewed: 2026-12-20. Baseline: `5b35485`. Method: full source review, live Nginx/webhook/service header inspection, empirical PCRE2 backtracking test, static template audit and automated HTTP/WebSocket/Chromium/MFA regressions.
+
+| ID | Priority | Evidence and remediation | Status |
+| --- | --- | --- | --- |
+| R2-01 | Medium | Per-address login throttling allowed IPv6 hosts rotating addresses within a `/64` to bypass limits and exhaust the global bcrypt budget. Fixed via `SecurityPolicy.throttle_key` grouping IPv6 by `/64` and unwrapping IPv4-mapped IPv6 addresses. | Fixed (`a7a324e`) |
+| R2-02 | Medium | Full rate-limiter table (4,096 entries) returned a blanket 60s lockout to every new IP. Fixed by pruning expired entries first and falling back to the aggregate login CPU budget instead of blind denial. | Fixed (`a7a324e`) |
+| R2-03 | Medium | Single-factor password authentication only. Added optional RFC 6238 TOTP (`ADMIN_TOTP_SECRET`) with dedicated `__Host-crystal-mfa` challenge cookie (5 min TTL, 5 max attempts) and monotonic anti-replay step tracking. | Fixed (`d68d57d`) |
+| R2-04 | Medium | No durable authentication audit trail or active session visibility/revocation. Added bounded mode-`0600` JSONL `auth-audit.jsonl` in `STATE_DIR`, opaque session IDs (tokens never exposed), and selective/other/all session revocation that disconnects matching WebSockets immediately. | Fixed (`d68d57d`) |
+| R2-05 | Low | `/live` checked `MAX_VIEWERS` before session validation, letting anonymous requests distinguish full vs available capacity. Reordered authentication ahead of the capacity check. | Fixed (`a7a324e`) |
+| R2-06 | Low | Re-login did not invalidate a pre-existing session cookie; username comparison was not constant-time. Added session rotation on authentication and `Crypto::Subtle.constant_time_compare` after bcrypt always executes. | Fixed (`a7a324e`) |
+| R2-07 | Low | CSP allowed `style-src 'unsafe-inline'` due to five static `style="display:none;"` attributes; COOP/CORP/Origin-Agent-Cluster headers were absent. Replaced attributes with `hidden`, tightened CSP to `style-src 'self'`, and added `COOP`/`CORP: same-origin`, `Origin-Agent-Cluster: ?1` and `X-Permitted-Cross-Domain-Policies: none`. | Fixed (`a7a324e`) |
+| R2-08 | Low | Dedicated Nginx vhost duplicated CSP, `X-Robots-Tag`, framing, referrer and cache headers, and hardcoded `robots.txt` to `Disallow: /`. Moved ownership of per-route headers (including `no-transform`) to the application; vhost now sets HSTS and strips untrusted forwarding headers only. | Fixed (repo config updated; activated after release deploy) |
+| R2-09 | Low | Signature engine missed Shellshock, Log4Shell (including nested `${lower:}`/`${::-}` obfuscations), SSRF cloud metadata probes, XSS, PHP stream wrappers, SSTI and modern scanners, and did not inspect Referer/User-Agent payloads. Extracted `src/detection.cr` (12 rules) with benign false-positive specs and `/api/rules`. | Fixed (`646d5c9`) |
+| R2-10 | Low | Seeded IP profiles recorded wall-clock `Time.utc` instead of log timestamps; fallback error-log timestamps used inconsistent formatting; report host was hardcoded; global 429 response returned plain text. All fixed. | Fixed (`a7a324e`) |
+| — | Info | Empirical PCRE2 backtracking check on `SQLI_REGEX` with 1–8 KB repeated `select ` and `/*` payloads completed in <= 0.5 ms (linear/JIT fast). No ReDoS confirmed. | Verified non-issue |
+
+### Public surface boundary (4.0)
+
+Unauthenticated `GET /` serves `src/landing.html` and `GET /demo` serves `src/demo.html` (`public/demo.js`) using documentation-range synthetic data only. Static checks (`scripts/check_static.py`) and browser assertions enforce zero `/api/` or `/live` calls from public templates, zero inline executable scripts/styles, and `noindex` on every private template. Persistent trend storage (`trends.json`, mode `0600`) retains integer counters only with zero IPs, paths, query keys or user agents.
+
