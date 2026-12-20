@@ -97,7 +97,7 @@
   }
   const INCIDENT_LIMIT = 50;
   const TRIAGE_STATES = ['new', 'investigating', 'resolved'];
-  const SIGNATURES = new Set(['SQLi', 'Command Injection', 'Path Traversal', 'Sensitive Probe', 'Velocity Burst', 'Scanner Tool']);
+  const SIGNATURES = new Set(['SQLi', 'Command Injection', 'Shellshock', 'Log4Shell', 'Path Traversal', 'PHP Wrapper', 'SSRF Probe', 'XSS', 'SSTI', 'Sensitive Probe', 'Velocity Burst', 'Scanner Tool']);
   const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
   function signature(value) { return SIGNATURES.has(value) ? value : 'Unclassified signature'; }
   function method(value) { return METHODS.has(value) ? value : 'OTHER'; }

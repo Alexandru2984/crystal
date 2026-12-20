@@ -8,6 +8,7 @@ require "random/secure"
 require "uri"
 require "./security"
 require "./security_center"
+require "./detection"
 require "./telemetry"
 
 # --- Models & Parsers ---
@@ -137,52 +138,6 @@ struct IpProfile
     @last_seen : String,
     @threat_tags : Array(String),
   )
-  end
-end
-
-# --- Threat Engine (Mini-IDS / WAF in Crystal) ---
-
-module ThreatEngine
-  SQLI_REGEX              = /(?:union\s+select|'\s*or\s+['"\d\w]+|\b(?:select|insert|update|delete|drop|alter)\b\s+.*\b(?:from|into|table|database)\b|information_schema|sleep\(\s*\d+\s*\)|benchmark\(\s*\d+\s*,|--\s*$|\/\*.*\*\/)/i
-  TRAVERSAL_REGEX         = /(?:\.\.\/|\.\.\\|%2e%2e%2f|%2e%2e\/|\.\.%2f|\/etc\/(?:passwd|shadow|hosts)|(?:win|boot)\.ini|windows\/system32)/i
-  SENSITIVE_PROBE_REGEX   = /(?:\/\.env(?:\.[\w.-]+)?|\/\.git\/|\/\.aws\/|wp-config\.php|wp-login\.php|xmlrpc\.php|phpmyadmin|id_rsa|\/actuator\/|\/telescope\/|\/solr\/|\/cgi-bin\/|\/\.well-known\/pki-validation|\.bak$|\.sql$|\.swp$)/i
-  COMMAND_INJECTION_REGEX = /(?:;\s*(?:cat|ls|id|whoami|curl|wget|bash|sh|nc|python|perl)\b|\|\s*(?:cat|id|whoami|bash|sh)\b|\$\((?:whoami|id|cat)\b|`\s*(?:whoami|id)\s*`)/i
-
-  def self.evaluate(path : String, user_agent : String, is_burst : Bool) : ThreatEvaluation
-    path_decoded = path
-    2.times do
-      path_decoded = URI.decode_www_form(path_decoded)
-    rescue
-      break
-    end
-    combined = "#{path} #{path_decoded}"
-
-    if COMMAND_INJECTION_REGEX.match(combined)
-      return ThreatEvaluation.new(true, 95, "Command Injection", "Shell command execution signature")
-    end
-
-    if SQLI_REGEX.match(combined)
-      return ThreatEvaluation.new(true, 85, "SQLi", "SQL Injection pattern in URL or query parameter")
-    end
-
-    if TRAVERSAL_REGEX.match(combined)
-      return ThreatEvaluation.new(true, 90, "Path Traversal", "Directory traversal / LFI file reading attempt")
-    end
-
-    if SENSITIVE_PROBE_REGEX.match(combined)
-      return ThreatEvaluation.new(true, 60, "Sensitive Probe", "Targeting credentials, configs, or administrative panels")
-    end
-
-    if is_burst
-      return ThreatEvaluation.new(true, 70, "Velocity Burst", "Abnormal request rate spike (>25 requests in 5s)")
-    end
-
-    ua_lower = user_agent.downcase
-    if ua_lower.includes?("sqlmap") || ua_lower.includes?("nikto") || ua_lower.includes?("nmap") || ua_lower.includes?("masscan")
-      return ThreatEvaluation.new(true, 75, "Scanner Tool", "Known offensive security scanner in User-Agent")
-    end
-
-    ThreatEvaluation.new(false, 0, nil, nil)
   end
 end
 
@@ -407,7 +362,10 @@ module LogParser
   BOT_PATTERNS = [
     "bot", "crawler", "spider", "slurp", "googlebot", "bingbot", "yandex",
     "duckduckgo", "baidu", "semrush", "ahrefs", "curl", "wget", "python",
-    "nmap", "sqlmap", "nikto", "masscan", "censys", "zgrab",
+    "nmap", "sqlmap", "nikto", "masscan", "censys", "zgrab", "nuclei",
+    "ffuf", "gobuster", "dirsearch", "feroxbuster", "wpscan", "go-http-client",
+    "okhttp", "claudebot", "claude-searchbot", "gptbot", "oai-searchbot",
+    "perplexitybot", "bytespider", "ccbot",
   ]
 
   def self.parse_access(line : String, live : Bool = true) : AccessEvent?
@@ -425,7 +383,7 @@ module LogParser
 
       return nil unless Socket::IPAddress.valid?(m[1]) && (100..599).includes?(status)
       is_burst = live ? VELOCITY_TRACKER.record(m[1])[0] : false
-      threat = ThreatEngine.evaluate(path, ua, is_burst)
+      threat = ThreatEngine.evaluate(path, ua, is_burst, referer)
 
       path = TelemetryPrivacy.url(path)
       referer = TelemetryPrivacy.url(referer)
@@ -1337,6 +1295,28 @@ get "/api/threats" do |env|
     threats:             THREAT_BUFFER.all,
     top_attackers:       IP_PROFILE_MANAGER.all_attackers(20),
   }.to_json
+end
+
+get "/api/rules" do |env|
+  env.response.content_type = "application/json"
+  counts = Hash(String, Int32).new(0)
+  ACCESS_BUFFER.all.each do |event|
+    if tag = event.threat_tag
+      counts[tag] += 1
+    end
+  end
+  rules = ThreatEngine.catalog.map do |rule|
+    {
+      id:            rule.id,
+      tag:           rule.tag,
+      score:         rule.score,
+      severity:      rule.severity,
+      category:      rule.category,
+      description:   rule.description,
+      matched_count: counts[rule.tag]? || 0,
+    }
+  end
+  {rules: rules, retained_requests: ACCESS_BUFFER.size}.to_json
 end
 
 get "/api/report" do |env|

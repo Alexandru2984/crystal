@@ -8,6 +8,7 @@
   let overviewBusy = false;
   let incidentWorkspace = null;
   let accessCenter = null;
+  let ruleCatalog = [];
   const cooldowns = new Map();
   const history = Array(60).fill(0);
   const storage = {
@@ -137,6 +138,31 @@
     state.threats.slice(0, 100).forEach(event => { const row = node('tr'); cell(row, timeLabel(event.time), 'time-cell'); cell(row, badge(event.score, event.score >= 80 ? 'score-high' : 'score-med')); cell(row, badge(event.tag, 'badge-threat-flag')); cell(row, ipButton(event.ip)); cell(row, event.method + ' ' + event.path, 'path-cell'); cell(row, event.reason); tbody.append(row); });
     if (!state.threats.length) emptyTable(tbody, 6, 'No heuristic matches in the retained threat buffer.');
     rank(C.summary(state.access).attackers, 'top-attackers-list', true);
+    renderRulesCatalog();
+  }
+  async function loadRulesCatalog() {
+    if (ruleCatalog.length || expired) return;
+    try { const data = await api('/api/rules'); if (Array.isArray(data.rules)) { ruleCatalog = data.rules; renderRulesCatalog(); } } catch { /* non-fatal */ }
+  }
+  function renderRulesCatalog() {
+    const target = $('rules-catalog-list');
+    if (!target) return;
+    target.replaceChildren();
+    const counts = new Map();
+    for (const ev of state.access) if (ev.threat_tag) counts.set(ev.threat_tag, (counts.get(ev.threat_tag) || 0) + 1);
+    set('rules-count-label', ruleCatalog.length ? ruleCatalog.length + ' active rules' : 'Loading rules…');
+    ruleCatalog.forEach(rule => {
+      const btn = node('button', undefined, 'rule-card');
+      btn.type = 'button';
+      const hits = counts.get(rule.tag) || 0;
+      const head = node('div', undefined, 'rule-card-head');
+      head.append(node('strong', rule.tag), badge(rule.score + ' · ' + rule.category, rule.score >= 90 ? 'score-high' : rule.score >= 70 ? 'score-med' : 'badge-4xx'));
+      const meta = node('div', undefined, 'rule-card-meta');
+      meta.append(node('span', hits + (hits === 1 ? ' match' : ' matches'), hits ? 'rule-hits active' : 'rule-hits'), node('span', rule.severity, 'incident-severity severity-' + rule.severity));
+      btn.append(head, node('p', rule.description, 'rule-card-desc'), meta);
+      btn.addEventListener('click', () => { state.filters.query = 'tag:"' + rule.tag + '"'; syncFilters(); activateTab('tab-stream'); });
+      target.append(btn);
+    });
   }
   function renderErrors() { const target = $('error-log-list'); target.replaceChildren(); state.errors.slice(0, 50).forEach(event => { const item = node('article', undefined, 'error-log-item'); item.append(node('div', [event.time, event.level, event.server, event.client].filter(Boolean).join(' · '), 'error-meta'), node('p', event.message, 'error-message')); target.append(item); }); if (!state.errors.length) target.append(node('p', 'No server errors in the retained buffer.', 'empty-state')); }
   function render() {
@@ -156,7 +182,7 @@
     statusChart.data.datasets[0].data = stats.statuses; methodChart.data.datasets[0].data = stats.methods;
     statusChart.update('none'); methodChart.update('none');
   }
-  function activateTab(id, focus = false) { document.querySelector('.app-wrapper').dataset.activeTab = id; document.querySelectorAll('.tab-btn').forEach(button => { const active = button.dataset.tab === id; button.classList.toggle('active', active); button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1; if (active && focus) button.focus(); }); document.querySelectorAll('.tab-content').forEach(panel => panel.classList.toggle('active', panel.id === id)); if (id === 'tab-access') accessCenter?.load(); render(); [trafficChart, statusChart, methodChart].forEach(chart => chart.resize()); }
+  function activateTab(id, focus = false) { document.querySelector('.app-wrapper').dataset.activeTab = id; document.querySelectorAll('.tab-btn').forEach(button => { const active = button.dataset.tab === id; button.classList.toggle('active', active); button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1; if (active && focus) button.focus(); }); document.querySelectorAll('.tab-content').forEach(panel => panel.classList.toggle('active', panel.id === id)); if (id === 'tab-access') accessCenter?.load(); if (id === 'tab-security') loadRulesCatalog(); render(); [trafficChart, statusChart, methodChart].forEach(chart => chart.resize()); }
   document.querySelectorAll('.tab-btn').forEach(button => button.addEventListener('click', () => activateTab(button.dataset.tab)));
   $('tabs').addEventListener('keydown', event => { const buttons = [...document.querySelectorAll('.tab-btn')], index = buttons.indexOf(document.activeElement); if (index < 0) return; let next = index; if (event.key === 'ArrowRight') next = (index + 1) % buttons.length; else if (event.key === 'ArrowLeft') next = (index - 1 + buttons.length) % buttons.length; else if (event.key === 'Home') next = 0; else if (event.key === 'End') next = buttons.length - 1; else return; event.preventDefault(); activateTab(buttons[next].dataset.tab, true); });
 

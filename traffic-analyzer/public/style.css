@@ -1397,3 +1397,13 @@ kbd { padding: 2px 5px; border: 1px solid var(--border-color); border-radius: 4p
 @media (max-width: 992px) {
   .access-grid { grid-template-columns: 1fr; }
 }
+
+/* Detection rules catalog */
+.rules-catalog-card { margin-top: 18px; }
+.rules-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-top: 8px; }
+.rule-card { display: grid; gap: 8px; padding: 14px; text-align: left; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-color); color: var(--text-primary); cursor: pointer; transition: border-color .15s ease, transform .15s ease; }
+.rule-card:hover, .rule-card:focus-visible { border-color: var(--accent-color); transform: translateY(-1px); }
+.rule-card-head, .rule-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.rule-card-desc { font-size: .82rem; color: var(--text-secondary); line-height: 1.5; }
+.rule-hits { font-size: .8rem; color: var(--text-muted); font-weight: 600; }
+.rule-hits.active { color: #fda4af; }

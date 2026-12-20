@@ -168,6 +168,7 @@ def checks(port, log_path):
     assert request(port, 'POST', '/logout', cookie=new_cookie)[0] == 302
     # Security Center API checks: no raw session tokens leaked, origin required for mutations.
     assert request(port, 'GET', '/api/security')[0] == 401
+    assert request(port, 'GET', '/api/rules')[0] == 401
     assert request(port, 'POST', '/api/sessions/revoke-others', origin=False)[0] == 403
     _, ha, _ = request(port, 'POST', '/login', {'username': 'fixture', 'password': 'fixture-password-only'})
     ca = ha['Set-Cookie'].split(';')[0]
@@ -186,6 +187,8 @@ def checks(port, log_path):
     assert request(port, 'GET', '/api/overview', cookie=ca)[0] == 200
     prev_status, _, prev_body = request(port, 'POST', '/api/security/totp/preview', cookie=ca)
     assert prev_status == 200 and json.loads(prev_body)['uri'].startswith('otpauth://totp/')
+    rules_status, _, rules_body = request(port, 'GET', '/api/rules', cookie=ca)
+    assert rules_status == 200 and len(json.loads(rules_body)['rules']) == 12
     assert request(port, 'POST', '/logout', cookie=ca)[0] == 302
     print('HTTP/WebSocket: authentication, origin, cookies, limits, redaction, live tail and logout revocation passed.', flush=True)
 
