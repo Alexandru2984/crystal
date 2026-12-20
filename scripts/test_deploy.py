@@ -41,9 +41,10 @@ def scenario(healthy):
         commands = root / 'commands'
         commands.mkdir()
         executable(commands / 'crystal', '#!' + sys.executable + '\nfrom pathlib import Path\nimport sys\nif "-o" in sys.argv:\n p=Path(sys.argv[sys.argv.index("-o")+1]);p.write_text("#!/bin/sh\\nexit 0\\n");p.chmod(0o755)\n')
-        for command in ['node', 'shards', 'sleep', 'systemctl']:
+        for command in ['node', 'shards', 'sleep']:
             executable(commands / command, '#!/bin/sh\nexit 0\n')
-        executable(commands / 'sudo', '#!/bin/sh\nprintf "restart\\n" >> "$DEPLOY_TEST_RESTARTS"\n')
+        executable(commands / 'systemctl', '#!/bin/sh\nif [ "$1" = "--no-ask-password" ] && [ "$2" = "restart" ]; then\n  printf "restart\\n" >> "$DEPLOY_TEST_RESTARTS"\nfi\nexit 0\n')
+        executable(commands / 'sudo', '#!/bin/sh\nprintf "sudo-should-not-run\\n" >&2\nexit 99\n')
         executable(commands / 'curl', '#!/bin/sh\nprintf \'{"status":"ok"}\'\n' if healthy else '#!/bin/sh\nexit 1\n')
         env = {**os.environ, 'PATH': str(commands) + os.pathsep + os.environ['PATH'], 'DEPLOY_TEST_RESTARTS': str(root / 'restarts')}
         run('bash', str(root / 'scripts/deploy.sh'), '--skip-pull', cwd=root, env=env, expected=0 if healthy else 1)

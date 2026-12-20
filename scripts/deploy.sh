@@ -39,13 +39,20 @@ fi
 staging=$(mktemp -d "$repo_root/.releases/.prepare-XXXXXX")
 chmod 0755 -- "$staging"
 activated=0
+restart_service() {
+  # Under webhook-deploy@crystal.service, NoNewPrivileges blocks sudo while polkit
+  # authorizes passwordless systemctl restart for this unit; fall back to sudo locally.
+  if ! systemctl --no-ask-password restart -- traffic-analyzer.service; then
+    sudo -n systemctl restart -- traffic-analyzer.service
+  fi
+}
 cleanup() {
   result=$?
   if [[ $result != 0 && $activated == 1 && -n "$previous" ]]; then
     printf 'Deployment failed; restoring previous release %s.\n' "$previous" >&2
     ln -s -- "$previous" "$repo_root/.releases/current.rollback"
     mv -Tf -- "$repo_root/.releases/current.rollback" "$repo_root/.releases/current"
-    sudo -n systemctl restart traffic-analyzer.service
+    restart_service
   fi
   rm -rf -- "$staging"
   exit "$result"
@@ -69,7 +76,7 @@ mv -- "$staging" "$release"
 ln -s -- "$release_id" "$repo_root/.releases/current.next"
 mv -Tf -- "$repo_root/.releases/current.next" "$repo_root/.releases/current"
 activated=1
-sudo -n systemctl restart traffic-analyzer.service
+restart_service
 for attempt in {1..30}; do
   if healthy; then
     printf 'Activated and verified release %s.\n' "$release_id"
