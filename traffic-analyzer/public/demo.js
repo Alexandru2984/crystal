@@ -149,7 +149,9 @@
   }
 
   for (let i = 0; i < 24; i++) pushEvent(randomEvent());
+  for (let i = 0; i < history.length; i++) history[i] = 1 + Math.round(Math.abs(Math.sin(i * 0.45)) * 3);
   rps = 0;
+  trafficChart.update('none');
   render();
 
   setInterval(() => {

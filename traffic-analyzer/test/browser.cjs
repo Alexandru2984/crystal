@@ -225,6 +225,10 @@ function appendLog(requestPath, ip = '192.0.2.1', status = 200) {
     await page.keyboard.press('?');
     await page.waitForFunction(() => !document.querySelector('#shortcuts-modal').hidden);
     await page.keyboard.press('Escape');
+    await page.locator('#theme-selector').selectOption('daylight');
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'daylight');
+    await page.locator('[data-tab="tab-charts"]').click();
+    await page.screenshot({path: path.join(output, 'desktop-daylight.png'), fullPage: true});
     await page.locator('#theme-selector').selectOption('matrix');
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'matrix');
     await page.locator('#theme-selector').selectOption('nordic');

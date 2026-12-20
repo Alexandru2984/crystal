@@ -183,8 +183,9 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
+@media (max-width: 640px) { .demo-banner { flex-wrap: wrap; } }
 .demo-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
 .demo-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
 .demo-kpi { padding: 14px; border-radius: 12px; background: var(--pub-surface); border: 1px solid var(--pub-border); }

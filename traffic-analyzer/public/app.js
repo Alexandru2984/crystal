@@ -137,8 +137,27 @@
     }
   }
   document.querySelectorAll('.trend-range-btn').forEach(btn => btn.addEventListener('click', () => loadTrends(btn.dataset.range)));
-  function applyTheme(value) { theme = ['cyberpunk','matrix','nordic'].includes(value) ? value : 'nordic'; document.documentElement.dataset.theme = theme; $('theme-selector').value = theme; storage.set('theme_v3', theme); trafficChart.data.datasets[0].borderColor = theme === 'matrix' ? '#4ade80' : theme === 'cyberpunk' ? '#a78bfa' : '#38bdf8'; trafficChart.update('none'); }
+  function applyTheme(value) {
+    theme = ['cyberpunk','matrix','nordic','daylight','auto'].includes(value) ? value : 'nordic';
+    const resolved = theme === 'auto' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'daylight' : 'nordic') : theme;
+    document.documentElement.dataset.theme = resolved;
+    $('theme-selector').value = theme;
+    storage.set('theme_v3', theme);
+    const isLight = resolved === 'daylight';
+    const textColor = isLight ? '#475569' : '#aab9ce';
+    const gridColor = isLight ? 'rgba(15,23,42,.10)' : 'rgba(255,255,255,.07)';
+    Chart.defaults.color = textColor;
+    Chart.defaults.borderColor = gridColor;
+    const accent = resolved === 'matrix' ? '#4ade80' : resolved === 'cyberpunk' ? '#a78bfa' : resolved === 'daylight' ? '#2563eb' : '#38bdf8';
+    trafficChart.data.datasets[0].borderColor = accent;
+    [trafficChart, statusChart, methodChart, trendsChart].forEach(ch => {
+      if (ch.options.scales) Object.values(ch.options.scales).forEach(s => { if (s.ticks) s.ticks.color = textColor; if (s.grid) s.grid.color = gridColor; });
+      if (ch.options.plugins?.legend?.labels) ch.options.plugins.legend.labels.color = textColor;
+      ch.update('none');
+    });
+  }
   applyTheme(theme);
+  matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (theme === 'auto') applyTheme('auto'); });
   $('theme-selector').addEventListener('change', e => applyTheme(e.target.value));
   function soundUI() { $('icon-sound-on').hidden = !sound; $('icon-sound-off').hidden = sound; $('btn-sound').setAttribute('aria-pressed', String(sound)); $('btn-sound').title = sound ? 'Mute alerts' : 'Enable alert sounds'; }
   soundUI();
@@ -467,7 +486,9 @@
       {group: 'Actions', label: state.paused ? 'Resume live stream' : 'Pause live stream', run: pause},
       {group: 'Actions', label: 'Generate incident report', run: () => $('btn-report').click()},
       {group: 'Actions', label: 'Keyboard shortcuts', keywords: 'help', run: () => ux.openShortcuts()},
+      {group: 'Theme', label: 'Theme: Auto (System)', run: () => applyTheme('auto')},
       {group: 'Theme', label: 'Theme: Nordic Midnight', run: () => applyTheme('nordic')},
+      {group: 'Theme', label: 'Theme: Daylight Light', run: () => applyTheme('daylight')},
       {group: 'Theme', label: 'Theme: Cyberpunk Neon', run: () => applyTheme('cyberpunk')},
       {group: 'Theme', label: 'Theme: Matrix Terminal', run: () => applyTheme('matrix')}
     ]

@@ -60,6 +60,9 @@
     let device = 'Desktop';
     let kind = 'Browser';
 
+    if (/\$\{.*jndi:|^\(\s*\)\s*\{/.test(low)) {
+      return {browser: 'Exploit Payload', os: 'Automated', device: 'Automated', kind: 'Scanner'};
+    }
     if (/sqlmap|nikto|nmap|masscan|nuclei|ffuf|gobuster|dirsearch|wfuzz|feroxbuster|wpscan|acunetix|nessus|openvas|arachni|whatweb|zgrab|burpsuite|owasp zap/.test(low)) {
       kind = 'Scanner'; device = 'Automated';
       browser = (low.match(/sqlmap|nikto|nmap|masscan|nuclei|ffuf|gobuster|dirsearch|wfuzz|feroxbuster|wpscan|acunetix|nessus|openvas|arachni|whatweb|zgrab|burpsuite|owasp zap/) || ['Scanner'])[0];
