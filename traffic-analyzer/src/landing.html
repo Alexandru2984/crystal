@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+  <title>Crystal Traffic 4.0 — Real-Time Nginx Telemetry &amp; Passive Threat Radar</title>
+  <meta name="description" content="Self-hosted, memory-bounded Nginx traffic analyzer built in Crystal and Kemal. Real-time WebSocket stream, 12 passive threat signatures, RFC 6238 2FA, privacy-first historical trends and an interactive synthetic demo.">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#080b12">
+  <link rel="canonical" href="{{ORIGIN}}/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="{{ORIGIN}}/">
+  <meta property="og:title" content="Crystal Traffic 4.0 — Real-Time Nginx Telemetry &amp; Threat Radar">
+  <meta property="og:description" content="Self-hosted Nginx traffic observability in Crystal. Try the interactive browser demo with synthetic traffic — zero production data exposed.">
+  <meta property="og:image" content="{{ORIGIN}}/og-image.svg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Crystal Traffic 4.0 — Nginx Telemetry in Crystal">
+  <meta name="twitter:description" content="12 passive detection rules, RFC 6238 2FA, durable audit logs and 30-day aggregate trends inside a 128 MiB sandbox.">
+  <meta name="twitter:image" content="{{ORIGIN}}/og-image.svg">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/public.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Crystal Traffic",
+    "applicationCategory": "SecurityApplication",
+    "operatingSystem": "Linux",
+    "softwareVersion": "4.0.0",
+    "url": "{{ORIGIN}}/",
+    "description": "Self-hosted, memory-bounded Nginx traffic telemetry and passive heuristic signature analyzer built with Crystal and Kemal."
+  }
+  </script>
+</head>
+<body>
+  <div class="pub-shell">
+    <header class="pub-nav">
+      <a class="pub-brand" href="/">
+        <svg viewBox="0 0 64 64" width="30" height="30" fill="none" aria-hidden="true">
+          <polygon points="32,6 56,22 46,56 18,56 8,22" fill="#131620" stroke="#7c4dff" stroke-width="3"/>
+          <polygon points="32,14 48,26 40,48 24,48 16,26" fill="rgba(124, 77, 255, 0.4)"/>
+          <polyline points="22,34 30,42 42,24" stroke="#00e676" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>Crystal<span class="pub-brand-hl">Traffic</span></span>
+      </a>
+      <nav class="pub-nav-links" aria-label="Primary">
+        <a class="pub-btn pub-btn-sm" href="/demo">Live Demo</a>
+        <a class="pub-btn pub-btn-sm" href="#security">Security</a>
+        <a class="pub-btn pub-btn-sm" href="https://github.com/Alexandru2984/crystal" target="_blank" rel="noopener noreferrer">Source</a>
+        <a class="pub-btn pub-btn-sm pub-btn-primary" href="/login">Operator Sign In</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <span class="hero-eyebrow">Crystal 1.18 · Kemal · Self-Hosted</span>
+        <h1>Real-time Nginx telemetry &amp; threat radar without shipping your logs anywhere.</h1>
+        <p class="hero-lead">Observe live requests, detect 12 passive attack signatures, correlate incidents and review 30-day privacy-safe trends inside a hardened 128 MiB Linux sandbox.</p>
+        <div class="hero-cta">
+          <a class="pub-btn pub-btn-primary" href="/demo">Launch Interactive Demo</a>
+          <a class="pub-btn" href="/login">Open Private Workspace</a>
+        </div>
+        <div class="hero-stats">
+          <div class="hero-stat"><strong>12</strong><span>Passive detection signatures</span></div>
+          <div class="hero-stat"><strong>RFC 6238</strong><span>TOTP 2FA &amp; replay guard</span></div>
+          <div class="hero-stat"><strong>0</strong><span>Inline scripts or external CDNs</span></div>
+          <div class="hero-stat"><strong>128 MiB</strong><span>Strict systemd memory cap</span></div>
+        </div>
+      </section>
+
+      <section class="pub-section" id="features">
+        <h2>Built like an operations console, sized for a single VPS</h2>
+        <p class="pub-section-sub">No Elasticsearch cluster, no third-party analytics beacon, no runtime Node dependency. Just a compiled Crystal binary, self-hosted Chart.js and strict browser security policies.</p>
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-tag">Detection</span>
+            <h3>12 Heuristic Signatures</h3>
+            <p>Evaluates raw and double-decoded paths, referrers and User-Agents before redacting query values. Includes bounded JNDI deobfuscation for Log4Shell variants.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-tag">Access Control</span>
+            <h3>Security Center &amp; Audit</h3>
+            <p>Optional TOTP two-factor auth, IPv6 /64 login throttling, opaque session IDs with instant WebSocket revocation and a mode-0600 persistent auth audit log.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-tag">Observability</span>
+            <h3>Privacy-Safe Trends</h3>
+            <p>Retains 1h, 24h, 7d and 30d status breakdowns (2xx–5xx, bots, matches, bytes) as integer counters only — zero IPs, URLs or User-Agents written to disk.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-tag">Triage</span>
+            <h3>Incident Correlation</h3>
+            <p>Groups signature matches by source and HTTP 5xx outages by exact endpoint. Default summary exports strip IPs, paths, timestamps and operator notes.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-tag">Speed</span>
+            <h3>Keyboard-First UX</h3>
+            <p>Jump anywhere with Ctrl+K, inspect full requests in a drawer, switch tabs with 1–8, filter with structured predicates and share URL hash deep links.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-tag">Analytics</span>
+            <h3>Client Intelligence</h3>
+            <p>Classifies browsers, operating systems, device types, AI crawlers, search bots, CLI tools and offensive scanners directly from User-Agent headers.</p>
+          </article>
+        </div>
+
+        <div class="rules-pills" aria-label="Active detection signatures">
+          <span class="rule-pill">Command Injection</span>
+          <span class="rule-pill">Shellshock</span>
+          <span class="rule-pill">Log4Shell</span>
+          <span class="rule-pill">Path Traversal</span>
+          <span class="rule-pill">SQLi</span>
+          <span class="rule-pill">PHP Wrapper</span>
+          <span class="rule-pill">SSRF Probe</span>
+          <span class="rule-pill">XSS</span>
+          <span class="rule-pill">SSTI</span>
+          <span class="rule-pill">Scanner Tool</span>
+          <span class="rule-pill">Velocity Burst</span>
+          <span class="rule-pill">Sensitive Probe</span>
+        </div>
+      </section>
+
+      <section class="pub-section" id="architecture">
+        <h2>Trust boundaries &amp; data flow</h2>
+        <p class="pub-section-sub">The public landing page and interactive demo never query production APIs or open WebSockets. Real telemetry stays behind authentication on loopback.</p>
+        <div class="arch-flow">
+          <div class="arch-node"><strong>1. Edge Proxy</strong><span>Cloudflare Tunnel / TLS terminates externally; no-transform preserves strict CSP.</span></div>
+          <div class="arch-node"><strong>2. Local Nginx</strong><span>Overwrites X-Real-IP with $remote_addr and strips untrusted forwarding headers.</span></div>
+          <div class="arch-node"><strong>3. Crystal / Kemal</strong><span>Loopback-only listener on 127.0.0.1:8070, immutable release symlink, zero capabilities.</span></div>
+          <div class="arch-node"><strong>4. Log Pipeline</strong><span>Read-only tailing, bounded 512-item queue, query values redacted pre-broadcast.</span></div>
+          <div class="arch-node"><strong>5. Operator UI</strong><span>Authenticated WSS stream, 8-viewer cap, self-hosted assets and CSP without unsafe-inline.</span></div>
+        </div>
+      </section>
+
+      <section class="pub-section" id="security">
+        <h2>Explicit security posture</h2>
+        <p class="pub-section-sub">Detection is passive observation — signature matches do not confirm compromise or enforce blocking. Here is what the server enforces by default:</p>
+        <div class="security-table-wrap">
+          <table class="pub-table">
+            <thead><tr><th>Control</th><th>Implementation</th></tr></thead>
+            <tbody>
+              <tr><td>Session cookies</td><td><code>__Host-crystal</code>, Secure, HttpOnly, SameSite=Strict, 24h absolute / 60m idle TTL</td></tr>
+              <tr><td>Login protection</td><td>bcrypt (cost 12+), constant-time username compare, IPv6 /64 throttle + global CPU budget</td></tr>
+              <tr><td>Two-factor auth</td><td>Optional RFC 6238 TOTP via root-only env secret, dedicated MFA cookie, anti-replay step tracking</td></tr>
+              <tr><td>Browser policy</td><td><code>script-src 'self'; style-src 'self'</code>, COOP/CORP same-origin, Origin-Agent-Cluster, HSTS</td></tr>
+              <tr><td>Data minimization</td><td>Every query parameter value redacted to <code>[redacted]</code> before storage, socket push or export</td></tr>
+              <tr><td>Deployment safety</td><td>CI + local specs + real Chromium checks before atomic release swap with automatic rollback</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="pub-footer">
+      <div>Crystal Traffic v4.0 · Passive Nginx telemetry &amp; threat radar</div>
+      <div><a href="/demo">Interactive Demo</a> · <a href="/login">Sign In</a> · <a href="/sitemap.xml">Sitemap</a></div>
+    </footer>
+  </div>
+</body>
+</html>

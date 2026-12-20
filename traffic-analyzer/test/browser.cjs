@@ -20,6 +20,36 @@ function appendLog(requestPath, ip = '192.0.2.1', status = 200) {
     const errors = [];
     page.on('pageerror', error => { errors.push(error.message); console.error('PAGEERROR:', error.message); });
     page.on('console', message => { if (message.type() === 'error') { errors.push(message.text()); console.error('CONSOLE:', message.text()); } });
+    // Public landing page and synthetic live demo checks (anonymous, zero private calls).
+    const privateHits = [];
+    const trackPrivate = req => { if (/\/(api\/|live)/.test(req.url())) privateHits.push(req.url()); };
+    page.on('request', trackPrivate);
+    await page.goto(base + '/');
+    assert.ok((await page.locator('h1').textContent()).includes('Nginx telemetry'));
+    await page.screenshot({path: path.join(output, 'desktop-landing.png'), fullPage: true});
+    for (const width of [320, 390, 768, 1440]) {
+      await page.setViewportSize({width, height: 900});
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `Landing overflow at ${width}px`);
+    }
+    await page.setViewportSize({width: 1440, height: 1000});
+    await page.goto(base + '/demo');
+    await page.locator('[data-sim="log4shell"]').click();
+    await page.locator('[data-sim="spike5xx"]').click();
+    await page.waitForFunction(() => Number(document.querySelector('#demo-incidents').textContent) >= 2);
+    await page.screenshot({path: path.join(output, 'desktop-demo.png'), fullPage: true});
+    for (const width of [320, 390, 768, 1440]) {
+      await page.setViewportSize({width, height: 900});
+      const overflowInfo = await page.evaluate(() => {
+        const w = innerWidth;
+        const sw = document.documentElement.scrollWidth;
+        const culprits = [...document.querySelectorAll('*')].filter(el => el.getBoundingClientRect().right > w + 1).slice(0, 6).map(el => `${el.tagName}.${el.className}#${el.id}:${Math.round(el.getBoundingClientRect().right)}`);
+        return {overflow: sw > w + 1, sw, w, culprits};
+      });
+      assert.equal(overflowInfo.overflow, false, `Demo overflow at ${width}px: ${JSON.stringify(overflowInfo)}`);
+    }
+    assert.deepEqual(privateHits, [], 'Public pages must never call private APIs: ' + privateHits.join(', '));
+    page.off('request', trackPrivate);
+    await page.setViewportSize({width: 1440, height: 1000});
     await page.goto(base + '/login');
     await page.locator('#username').fill('fixture');
     await page.locator('#password').fill('fixture-password-only');

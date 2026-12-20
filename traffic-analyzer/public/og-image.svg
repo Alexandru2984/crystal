@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <defs>
+    <radialGradient id="glow1" cx="20%" cy="15%" r="55%">
+      <stop offset="0%" stop-color="#7c4dff" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#080b12" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="85%" cy="80%" r="50%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="#080b12" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#7c4dff"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="#080b12"/>
+  <rect width="1200" height="630" fill="url(#glow1)"/>
+  <rect width="1200" height="630" fill="url(#glow2)"/>
+  <rect x="64" y="64" width="1072" height="502" rx="28" fill="#111622" fill-opacity="0.88" stroke="#ffffff" stroke-opacity="0.1"/>
+  <g transform="translate(120, 148)">
+    <polygon points="48,9 84,33 69,84 27,84 12,33" fill="#131620" stroke="#7c4dff" stroke-width="5"/>
+    <polygon points="48,21 72,39 60,72 36,72 24,39" fill="#7c4dff" fill-opacity="0.42"/>
+    <polyline points="33,51 45,63 63,36" fill="none" stroke="#34d399" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="242" y="210" fill="#eef2f8" font-family="system-ui, -apple-system, sans-serif" font-size="60" font-weight="800">Crystal<tspan fill="#38bdf8">Traffic</tspan> 4.0</text>
+  <text x="124" y="305" fill="#cbd5e1" font-family="system-ui, -apple-system, sans-serif" font-size="36" font-weight="600">Real-Time Nginx Telemetry &amp; Passive Threat Radar</text>
+  <text x="124" y="356" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="24">Self-hosted in Crystal &amp; Kemal · Zero third-party analytics · 128 MiB sandbox</text>
+  <rect x="124" y="422" width="210" height="48" rx="24" fill="url(#accent)"/>
+  <text x="229" y="454" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="20" font-weight="700">12 Attack Rules</text>
+  <rect x="354" y="422" width="210" height="48" rx="24" fill="#1e293b" stroke="#38bdf8" stroke-opacity="0.45"/>
+  <text x="459" y="454" text-anchor="middle" fill="#bae6fd" font-family="system-ui, sans-serif" font-size="20" font-weight="600">RFC 6238 2FA</text>
+  <rect x="584" y="422" width="230" height="48" rx="24" fill="#1e293b" stroke="#34d399" stroke-opacity="0.45"/>
+  <text x="699" y="454" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, sans-serif" font-size="20" font-weight="600">30-Day Trends</text>
+  <rect x="834" y="422" width="220" height="48" rx="24" fill="#1e293b" stroke="#fbbf24" stroke-opacity="0.45"/>
+  <text x="944" y="454" text-anchor="middle" fill="#fde68a" font-family="system-ui, sans-serif" font-size="20" font-weight="600">Live Web Demo</text>
+</svg>

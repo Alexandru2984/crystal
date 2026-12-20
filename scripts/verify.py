@@ -68,6 +68,17 @@ def checks(port, log_path):
     assert request(port, 'GET', '/health')[2] == b'{"status":"ok"}'
     assert request(port, 'GET', '/api/overview')[0] == 401
     assert request(port, 'GET', '/incidents.js')[0] == 200
+    # Public landing page and synthetic demo are indexable and expose zero private APIs.
+    land_status, land_headers, land_body = request(port, 'GET', '/')
+    assert land_status == 200 and 'index, follow' in land_headers.get('X-Robots-Tag', '')
+    assert 'no-transform' in land_headers.get('Cache-Control', '')
+    assert b'Launch Interactive Demo' in land_body and b'/api/' not in land_body
+    demo_status, demo_headers, demo_body = request(port, 'GET', '/demo')
+    assert demo_status == 200 and 'index, follow' in demo_headers.get('X-Robots-Tag', '')
+    assert b'Synthetic Sandbox' in demo_body and b'/api/' not in demo_body
+    assert request(port, 'GET', '/sitemap.xml')[0] == 200
+    assert b'/demo' in request(port, 'GET', '/robots.txt')[2]
+    assert request(port, 'GET', '/og-image.svg')[0] == 200
     assert request(port, 'GET', '/health/private')[0] == 302
     assert request(port, 'HEAD', '/api/report')[0] == 401
     assert request(port, 'GET', '/login-extra')[0] == 302
@@ -83,6 +94,7 @@ def checks(port, log_path):
     status, headers, body = request(port, 'GET', '/', cookie=cookie)
     assert status == 200
     assert 'no-store' in headers['Cache-Control'] and 'no-transform' in headers['Cache-Control']
+    assert 'noindex' in headers.get('X-Robots-Tag', '')
     assert "script-src 'self';" in headers['Content-Security-Policy']
     assert "style-src 'self';" in headers['Content-Security-Policy']
     assert 'unsafe-inline' not in headers['Content-Security-Policy']

@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+  <title>Interactive Live Demo — Crystal Traffic 4.0</title>
+  <meta name="description" content="Try Crystal Traffic in your browser with 100% synthetic Nginx traffic. Simulate SQLi, Log4Shell, Shellshock, Path Traversal and 5xx spikes with zero production data.">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#080b12">
+  <link rel="canonical" href="{{ORIGIN}}/demo">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="{{ORIGIN}}/demo">
+  <meta property="og:title" content="Interactive Demo — Crystal Traffic 4.0">
+  <meta property="og:description" content="Explore real-time charts, structured filtering, incident correlation and attack simulations in a synthetic browser sandbox.">
+  <meta property="og:image" content="{{ORIGIN}}/og-image.svg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Crystal Traffic Interactive Demo">
+  <meta name="twitter:description" content="Browser-only synthetic Nginx traffic simulator with live threat detection and client intelligence.">
+  <meta name="twitter:image" content="{{ORIGIN}}/og-image.svg">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/public.css">
+  <script src="/vendor/chart.umd.min.js"></script>
+</head>
+<body>
+  <div class="pub-shell">
+    <header class="pub-nav">
+      <a class="pub-brand" href="/">
+        <svg viewBox="0 0 64 64" width="30" height="30" fill="none" aria-hidden="true">
+          <polygon points="32,6 56,22 46,56 18,56 8,22" fill="#131620" stroke="#7c4dff" stroke-width="3"/>
+          <polygon points="32,14 48,26 40,48 24,48 16,26" fill="rgba(124, 77, 255, 0.4)"/>
+          <polyline points="22,34 30,42 42,24" stroke="#00e676" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>Crystal<span class="pub-brand-hl">Traffic</span></span>
+      </a>
+      <nav class="pub-nav-links" aria-label="Demo navigation">
+        <a class="pub-btn pub-btn-sm" href="/">Overview</a>
+        <a class="pub-btn pub-btn-sm pub-btn-primary" href="/login">Operator Sign In</a>
+      </nav>
+    </header>
+
+    <main>
+      <div class="demo-banner" role="note">
+        <span><strong>Synthetic Sandbox:</strong> All events are generated locally in your browser using RFC 5737 documentation IPs. Zero production logs or private APIs are accessed.</span>
+        <button id="demo-toggle" type="button" class="pub-btn pub-btn-sm">Pause simulation</button>
+      </div>
+
+      <section class="demo-actions" aria-label="Inject simulated traffic scenarios">
+        <button type="button" class="pub-btn pub-btn-sm pub-btn-danger" data-sim="sqli">Simulate SQLi</button>
+        <button type="button" class="pub-btn pub-btn-sm pub-btn-danger" data-sim="log4shell">Simulate Log4Shell</button>
+        <button type="button" class="pub-btn pub-btn-sm pub-btn-danger" data-sim="shellshock">Simulate Shellshock</button>
+        <button type="button" class="pub-btn pub-btn-sm pub-btn-danger" data-sim="traversal">Simulate Traversal</button>
+        <button type="button" class="pub-btn pub-btn-sm pub-btn-warn" data-sim="spike5xx">Simulate 5xx Spike</button>
+        <button type="button" class="pub-btn pub-btn-sm" id="demo-clear">Clear</button>
+      </section>
+
+      <section class="demo-kpis" aria-label="Synthetic telemetry counters">
+        <div class="demo-kpi"><span>Req / Sec</span><strong id="demo-rps">0</strong></div>
+        <div class="demo-kpi"><span>Events</span><strong id="demo-total">0</strong></div>
+        <div class="demo-kpi"><span>Error Rate</span><strong id="demo-err" class="warn">0.0%</strong></div>
+        <div class="demo-kpi"><span>Matches</span><strong id="demo-threats" class="bad">0</strong></div>
+        <div class="demo-kpi"><span>Incidents</span><strong id="demo-incidents">0</strong></div>
+        <div class="demo-kpi"><span>Unique IPs</span><strong id="demo-ips">0</strong></div>
+      </section>
+
+      <section class="demo-charts">
+        <div class="demo-card">
+          <h2>Live Throughput (Synthetic RPS)</h2>
+          <div class="demo-canvas-wrap"><canvas id="demoTrafficChart" role="img" aria-label="Simulated requests per second"></canvas></div>
+        </div>
+        <div class="demo-card">
+          <h2>Status Codes</h2>
+          <div class="demo-canvas-wrap"><canvas id="demoStatusChart" role="img" aria-label="Simulated HTTP status code distribution"></canvas></div>
+        </div>
+      </section>
+
+      <section class="demo-card">
+        <h2>
+          <span>Simulated Request Stream</span>
+          <span id="demo-match-count" class="demo-mono">0 events</span>
+        </h2>
+        <div class="demo-filter-bar">
+          <input id="demo-filter" type="search" placeholder="Try status:5xx path:/api or tag:Log4Shell" aria-label="Filter simulated requests" autocomplete="off" spellcheck="false">
+          <button type="button" class="demo-chip active" data-chip="">All</button>
+          <button type="button" class="demo-chip" data-chip="threat">Threats</button>
+          <button type="button" class="demo-chip" data-chip="error">Errors</button>
+          <button type="button" class="demo-chip" data-chip="bot">Bots</button>
+        </div>
+        <div class="security-table-wrap">
+          <table class="pub-table">
+            <thead><tr><th>Time</th><th>Method</th><th>Status</th><th>Path (redacted)</th><th>Source IP</th><th>Client</th><th>Signal</th></tr></thead>
+            <tbody id="demo-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="demo-grid-bottom">
+        <div class="demo-card">
+          <h2>Correlated Incidents (Live)</h2>
+          <div id="demo-incidents-list"></div>
+        </div>
+        <div class="demo-card">
+          <h2>Client Intelligence</h2>
+          <div id="demo-clients-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="pub-footer">
+      <div>Crystal Traffic v4.0 · Synthetic browser demo</div>
+      <div><a href="/">Landing Page</a> · <a href="/login">Operator Sign In</a></div>
+    </footer>
+  </div>
+  <script src="/core.js"></script>
+  <script src="/demo.js"></script>
+</body>
+</html>

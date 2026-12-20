@@ -1042,8 +1042,30 @@ Kemal.config.max_multipart_form_field_size = 4096
 # --- HTTP Routes ---
 
 get "/robots.txt" do |env|
-  env.response.content_type = "text/plain"
-  "User-agent: *\nDisallow: /\n"
+  env.response.content_type = "text/plain; charset=utf-8"
+  env.response.headers["X-Robots-Tag"] = "index, follow"
+  env.response.headers["Cache-Control"] = "public, max-age=300, no-transform"
+  "User-agent: *\nAllow: /\nAllow: /demo\nDisallow: /api/\nDisallow: /live\nDisallow: /login\nDisallow: /login/mfa\nSitemap: #{SecurityPolicy::ORIGIN}/sitemap.xml\n"
+end
+
+get "/sitemap.xml" do |env|
+  env.response.content_type = "application/xml; charset=utf-8"
+  env.response.headers["X-Robots-Tag"] = "index, follow"
+  env.response.headers["Cache-Control"] = "public, max-age=300, no-transform"
+  <<-XML
+  <?xml version="1.0" encoding="UTF-8"?>
+  <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+    <url><loc>#{SecurityPolicy::ORIGIN}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>
+    <url><loc>#{SecurityPolicy::ORIGIN}/demo</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>
+  </urlset>
+  XML
+end
+
+get "/demo" do |env|
+  env.response.content_type = "text/html; charset=utf-8"
+  env.response.headers["X-Robots-Tag"] = "index, follow"
+  env.response.headers["Cache-Control"] = "public, max-age=300, no-transform"
+  File.read("./src/demo.html").gsub("{{ORIGIN}}", SecurityPolicy::ORIGIN)
 end
 
 get "/health" do |env|
@@ -1421,7 +1443,14 @@ end
 
 get "/" do |env|
   env.response.content_type = "text/html; charset=utf-8"
-  File.read("./src/index.html")
+  cookie = env.request.cookies[SecurityPolicy::COOKIE]?
+  if cookie && SESSION_MANAGER.valid?(cookie.value)
+    File.read("./src/index.html")
+  else
+    env.response.headers["X-Robots-Tag"] = "index, follow"
+    env.response.headers["Cache-Control"] = "public, max-age=300, no-transform"
+    File.read("./src/landing.html").gsub("{{ORIGIN}}", SecurityPolicy::ORIGIN)
+  end
 end
 
 get "/index.html" do |env|

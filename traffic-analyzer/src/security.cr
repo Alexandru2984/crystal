@@ -4,7 +4,7 @@ module SecurityPolicy
   MAX_VIEWERS  = 8
   COOKIE       = "__Host-crystal"
   ORIGIN       = ENV["APP_ORIGIN"]? || "https://crystal.micutu.com"
-  PUBLIC_PATHS = Set{"/login", "/login/mfa", "/health", "/robots.txt", "/style.css", "/login.css", "/app.js", "/core.js", "/incidents.js", "/access.js", "/ux.js", "/vendor/chart.umd.min.js", "/favicon.svg", "/favicon.ico", "/manifest.json"}
+  PUBLIC_PATHS = Set{"/", "/demo", "/login", "/login/mfa", "/health", "/robots.txt", "/sitemap.xml", "/og-image.svg", "/style.css", "/login.css", "/public.css", "/app.js", "/core.js", "/incidents.js", "/access.js", "/ux.js", "/demo.js", "/vendor/chart.umd.min.js", "/favicon.svg", "/favicon.ico", "/manifest.json"}
 
   def self.validate_configuration!
     username = ENV["ADMIN_USER"]?
