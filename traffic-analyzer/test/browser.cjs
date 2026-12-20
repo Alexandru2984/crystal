@@ -173,12 +173,17 @@ function appendLog(requestPath, ip = '192.0.2.1', status = 200) {
     await page.locator('#incident-reset-filters').click();
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({path: path.join(output, 'desktop-incidents.png'), fullPage: true});
+    await page.locator('[data-tab="tab-access"]').click();
+    await page.waitForFunction(() => document.querySelectorAll('#sessions-tbody tr td .mono-text').length >= 1);
+    await page.locator('#btn-generate-totp').click();
+    await page.waitForFunction(() => !document.querySelector('#totp-setup-panel').hidden);
+    assert.ok((await page.locator('#totp-uri').textContent()).startsWith('otpauth://totp/'));
     await page.locator('#theme-selector').selectOption('matrix');
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'matrix');
     await page.locator('#theme-selector').selectOption('nordic');
     for (const width of [320,390,768,1440]) {
       await page.setViewportSize({width, height: 1000});
-      for (const tab of ['tab-charts','tab-stream','tab-security','tab-analytics','tab-workspace','tab-incidents','tab-errors']) {
+      for (const tab of ['tab-charts','tab-stream','tab-security','tab-analytics','tab-workspace','tab-access','tab-incidents','tab-errors']) {
         await page.locator(`[data-tab="${tab}"]`).click();
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
         assert.equal(overflow, false, `Horizontal page overflow at ${width}px in ${tab}`);

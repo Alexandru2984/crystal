@@ -4,7 +4,7 @@ module SecurityPolicy
   MAX_VIEWERS  = 8
   COOKIE       = "__Host-crystal"
   ORIGIN       = ENV["APP_ORIGIN"]? || "https://crystal.micutu.com"
-  PUBLIC_PATHS = Set{"/login", "/health", "/robots.txt", "/style.css", "/login.css", "/app.js", "/core.js", "/incidents.js", "/workspace.js", "/vendor/chart.umd.min.js", "/favicon.svg", "/favicon.ico", "/manifest.json"}
+  PUBLIC_PATHS = Set{"/login", "/login/mfa", "/health", "/robots.txt", "/style.css", "/login.css", "/app.js", "/core.js", "/incidents.js", "/access.js", "/vendor/chart.umd.min.js", "/favicon.svg", "/favicon.ico", "/manifest.json"}
 
   def self.validate_configuration!
     username = ENV["ADMIN_USER"]?
@@ -14,6 +14,9 @@ module SecurityPolicy
       Crypto::Bcrypt::Password.new(hash)
     rescue
       raise "ADMIN_PASS_HASH must be a valid bcrypt hash"
+    end
+    if totp_secret = Totp.configured_secret
+      Totp.validate_secret!(totp_secret)
     end
     origin = URI.parse(ORIGIN)
     local = {"127.0.0.1", "localhost", "::1"}.includes?(origin.host)
@@ -108,7 +111,7 @@ class SecurityHandler
     unless path.starts_with?("/") && /\A[A-Z]+\z/.matches?(env.request.method)
       return reject(env, 400, "Malformed request")
     end
-    if path == "/login" && env.request.method == "POST"
+    if {"/login", "/login/mfa"}.includes?(path) && env.request.method == "POST"
       media_type = env.request.headers["Content-Type"]?.try(&.split(';', 2).first.downcase)
       return reject(env, 415, "Use a URL-encoded login form") unless media_type == "application/x-www-form-urlencoded"
     end

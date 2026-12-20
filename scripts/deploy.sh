@@ -59,7 +59,7 @@ mkdir -p -- "$staging/bin" "$staging/src"
 crystal build src/analyzer.cr --release --no-debug -o "$staging/bin/analyzer"
 python3 "$repo_root/scripts/verify.py" --binary "$staging/bin/analyzer"
 cp -a -- public "$staging/public"
-cp -- src/index.html src/login.html "$staging/src/"
+cp -- src/*.html "$staging/src/"
 cd -- "$repo_root"
 # A failed earlier activation may have left an unused release at the same SHA.
 if [[ -d "$release" ]]; then

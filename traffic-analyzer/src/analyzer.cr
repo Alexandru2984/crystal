@@ -7,6 +7,7 @@ require "html"
 require "random/secure"
 require "uri"
 require "./security"
+require "./security_center"
 require "./telemetry"
 
 # --- Models & Parsers ---
@@ -586,7 +587,7 @@ LOGIN_BUDGET = RateLimiter.new(max_attempts: 30, window: 1.minute, lockout: 1.mi
 # --- Session Manager with TTL ---
 
 class SessionManager
-  record Session, token : String, username : String, created_at : Time, ip : String, user_agent : String, last_seen : Time
+  record Session, id : String, token : String, username : String, created_at : Time, ip : String, user_agent : String, last_seen : Time
 
   SESSION_TTL = 24.hours
 
@@ -597,8 +598,10 @@ class SessionManager
 
   def create(username : String, ip : String, user_agent : String) : String
     token = Random::Secure.hex(32)
+    id = Random::Secure.hex(8)
     now = @clock.call
     session = Session.new(
+      id: id,
       token: token,
       username: username,
       created_at: now,
@@ -623,6 +626,7 @@ class SessionManager
           false
         else
           @sessions[token] = Session.new(
+            id: session.id,
             token: session.token,
             username: session.username,
             created_at: session.created_at,
@@ -638,35 +642,87 @@ class SessionManager
     end
   end
 
+  def current_id(token : String?) : String?
+    return nil if token.nil? || token.empty?
+    @mutex.synchronize { @sessions[token]?.try(&.id) }
+  end
+
+  def list(current_token : String?)
+    now = @clock.call
+    @mutex.synchronize do
+      prune_locked(now)
+      @sessions.values.sort_by { |s| -s.last_seen.to_unix }.map do |sess|
+        {
+          id:         sess.id,
+          username:   sess.username,
+          ip:         sess.ip,
+          user_agent: sess.user_agent,
+          created_at: sess.created_at.to_rfc3339,
+          last_seen:  sess.last_seen.to_rfc3339,
+          current:    !current_token.nil? && Crypto::Subtle.constant_time_compare(sess.token, current_token),
+        }
+      end
+    end
+  end
+
+  def revoke_by_id(id : String) : Bool
+    @mutex.synchronize do
+      token = @sessions.find { |_, sess| sess.id == id }.try(&.[0])
+      return false unless token
+      @sessions.delete(token)
+      true
+    end
+  end
+
+  def revoke_others(current_token : String?) : Int32
+    @mutex.synchronize do
+      before = @sessions.size
+      @sessions.reject! { |token, _| current_token.nil? || !Crypto::Subtle.constant_time_compare(token, current_token) }
+      before - @sessions.size
+    end
+  end
+
+  def revoke_all : Int32
+    @mutex.synchronize do
+      count = @sessions.size
+      @sessions.clear
+      count
+    end
+  end
+
   def destroy(token : String?)
     return if token.nil?
     @mutex.synchronize { @sessions.delete(token) }
   end
 
   def prune_expired
-    now = @clock.call
-    @mutex.synchronize do
-      @sessions.reject! { |_, sess| (now - sess.created_at) > @ttl || (now - sess.last_seen) > @idle_ttl }
-    end
+    @mutex.synchronize { prune_locked(@clock.call) }
+  end
+
+  private def prune_locked(now : Time)
+    @sessions.reject! { |_, sess| (now - sess.created_at) > @ttl || (now - sess.last_seen) > @idle_ttl }
   end
 end
 
 SESSION_MANAGER = SessionManager.new
+TOTP_VERIFIER   = Totp::Verifier.new
+MFA_CHALLENGES  = MfaChallengeManager.new
+AUTH_AUDIT      = AuthAuditLog.new(AppPaths.state_dir)
 
 # --- WebSocket Hub with Dead Socket Cleanup & Heartbeat ---
 
 class WebSocketHub
-  record Client, socket : HTTP::WebSocket, queue : Channel(String)
+  record Client, socket : HTTP::WebSocket, queue : Channel(String), session_id : String?
 
   def initialize
     @clients = Hash(HTTP::WebSocket, Client).new
     @mutex = Mutex.new
   end
 
-  def add(socket : HTTP::WebSocket, initial : String)
+  def add(socket : HTTP::WebSocket, initial : String, session_id : String? = nil)
     queue = Channel(String).new(32)
     queue.send(initial)
-    @mutex.synchronize { @clients[socket] = Client.new(socket, queue) }
+    @mutex.synchronize { @clients[socket] = Client.new(socket, queue, session_id) }
     spawn do
       begin
         while message = queue.receive?
@@ -676,6 +732,30 @@ class WebSocketHub
       ensure
         remove(socket)
       end
+    end
+  end
+
+  def disconnect_session(session_id : String)
+    targets = @mutex.synchronize { @clients.values.select { |c| c.session_id == session_id } }
+    targets.each do |client|
+      client.socket.close(4001, "Session revoked") rescue nil
+      remove(client.socket)
+    end
+  end
+
+  def disconnect_except(session_id : String?)
+    targets = @mutex.synchronize { @clients.values.reject { |c| !session_id.nil? && c.session_id == session_id } }
+    targets.each do |client|
+      client.socket.close(4001, "Session revoked") rescue nil
+      remove(client.socket)
+    end
+  end
+
+  def disconnect_all
+    targets = @mutex.synchronize { @clients.values.dup }
+    targets.each do |client|
+      client.socket.close(4001, "Session revoked") rescue nil
+      remove(client.socket)
     end
   end
 
@@ -793,6 +873,27 @@ def login_page(message : String? = nil) : String
   html = File.read("./src/login.html")
   return html unless message
   html.sub(LOGIN_MESSAGE_SLOT, %{<div class="error-msg visible" id="error-msg" role="alert">#{HTML.escape(message)}</div>})
+end
+
+def mfa_page(message : String? = nil) : String
+  html = File.read("./src/mfa.html")
+  return html unless message
+  html.sub(LOGIN_MESSAGE_SLOT, %{<div class="error-msg visible" id="error-msg" role="alert">#{HTML.escape(message)}</div>})
+end
+
+def issue_session(env : HTTP::Server::Context, username : String, ip : String, user_agent : String)
+  if old_token = env.request.cookies[SecurityPolicy::COOKIE]?.try(&.value)
+    if old_id = SESSION_MANAGER.current_id(old_token)
+      WS_HUB.disconnect_session(old_id)
+    end
+    SESSION_MANAGER.destroy(old_token)
+  end
+  token = SESSION_MANAGER.create(username, ip, user_agent)
+  env.response.cookies << HTTP::Cookie.new(SecurityPolicy::COOKIE, token, path: "/", http_only: true, secure: true, extension: "SameSite=Strict")
+end
+
+def clear_cookie(env : HTTP::Server::Context, name : String)
+  env.response.cookies << HTTP::Cookie.new(name, "", path: "/", http_only: true, secure: true, extension: "SameSite=Strict", expires: Time.utc(1970, 1, 1))
 end
 
 # --- Concurrency Pipeline: CSP Channels in Crystal ---
@@ -955,6 +1056,7 @@ unless ENV["CRYSTAL_ENV"]? == "test"
     loop do
       sleep 1.minute
       SESSION_MANAGER.prune_expired
+      MFA_CHALLENGES.prune
       RATE_LIMITER.prune
       VELOCITY_TRACKER.prune
     end
@@ -1005,6 +1107,7 @@ post "/login" do |env|
 
   if blocked
     app_log "Login blocked for #{throttle} (cooldown remaining: #{remaining}s)"
+    AUTH_AUDIT.record("auth_blocked", ip, "throttle=#{throttle} retry=#{remaining}s")
     env.response.status_code = 429
     env.response.headers["Retry-After"] = remaining.to_s
     env.response.content_type = "text/html; charset=utf-8"
@@ -1013,6 +1116,7 @@ post "/login" do |env|
 
   global_blocked, global_retry = LOGIN_BUDGET.check("login")
   if global_blocked
+    AUTH_AUDIT.record("auth_blocked", ip, "global_budget retry=#{global_retry}s")
     env.response.status_code = 429
     env.response.headers["Retry-After"] = global_retry.to_s
     env.response.content_type = "text/html; charset=utf-8"
@@ -1040,14 +1144,22 @@ post "/login" do |env|
 
   if authenticated
     RATE_LIMITER.record_success(throttle)
-    # Never keep a pre-login token alive alongside the new session.
-    SESSION_MANAGER.destroy(env.request.cookies[SecurityPolicy::COOKIE]?.try(&.value))
-    token = SESSION_MANAGER.create(username.to_s, ip, user_agent)
-    env.response.cookies << HTTP::Cookie.new(SecurityPolicy::COOKIE, token, path: "/", http_only: true, secure: true, extension: "SameSite=Strict")
-    app_log "auth_success ip=#{ip}"
-    env.redirect "/"
+    if Totp.enabled?
+      challenge = MFA_CHALLENGES.create(username.to_s, ip, user_agent)
+      env.response.cookies << HTTP::Cookie.new(MfaChallengeManager::COOKIE, challenge, path: "/", http_only: true, secure: true, extension: "SameSite=Strict")
+      AUTH_AUDIT.record("mfa_challenge", ip, "password accepted; awaiting TOTP")
+      app_log "mfa_challenge ip=#{ip}"
+      env.redirect "/login/mfa"
+    else
+      # Never keep a pre-login token alive alongside the new session.
+      issue_session(env, username.to_s, ip, user_agent)
+      AUTH_AUDIT.record("auth_success", ip, "password login")
+      app_log "auth_success ip=#{ip}"
+      env.redirect "/"
+    end
   else
     RATE_LIMITER.record_failure(throttle)
+    AUTH_AUDIT.record("auth_failure", ip, "invalid credentials")
     app_log "auth_failure ip=#{ip}"
     env.response.status_code = 401
     env.response.content_type = "text/html; charset=utf-8"
@@ -1055,12 +1167,145 @@ post "/login" do |env|
   end
 end
 
+get "/login/mfa" do |env|
+  token = env.request.cookies[MfaChallengeManager::COOKIE]?.try(&.value)
+  unless Totp.enabled? && MFA_CHALLENGES.get(token)
+    env.redirect "/login"
+    next ""
+  end
+  env.response.content_type = "text/html; charset=utf-8"
+  mfa_page
+end
+
+post "/login/mfa" do |env|
+  ip = client_ip(env)
+  throttle = SecurityPolicy.throttle_key(ip)
+  blocked, remaining = RATE_LIMITER.check(throttle)
+  if blocked
+    AUTH_AUDIT.record("auth_blocked", ip, "mfa throttle retry=#{remaining}s")
+    env.response.status_code = 429
+    env.response.headers["Retry-After"] = remaining.to_s
+    env.response.content_type = "text/html; charset=utf-8"
+    next mfa_page("Too many failed attempts. Try again in #{remaining} seconds.")
+  end
+
+  secret = Totp.configured_secret
+  token = env.request.cookies[MfaChallengeManager::COOKIE]?.try(&.value)
+  challenge = secret ? MFA_CHALLENGES.get(token) : nil
+  unless secret && challenge
+    clear_cookie(env, MfaChallengeManager::COOKIE)
+    env.redirect "/login"
+    next ""
+  end
+
+  code = env.params.body["code"]?.to_s.strip
+  if TOTP_VERIFIER.verify_and_consume(secret, code)
+    MFA_CHALLENGES.consume(token)
+    RATE_LIMITER.record_success(throttle)
+    clear_cookie(env, MfaChallengeManager::COOKIE)
+    issue_session(env, challenge.username, ip, challenge.user_agent)
+    AUTH_AUDIT.record("mfa_success", ip, "totp login")
+    app_log "mfa_success ip=#{ip}"
+    env.redirect "/"
+  else
+    RATE_LIMITER.record_failure(throttle)
+    left = MFA_CHALLENGES.record_failure(token)
+    AUTH_AUDIT.record("mfa_failure", ip, left == 0 ? "challenge exhausted" : "invalid or replayed code")
+    app_log "mfa_failure ip=#{ip}"
+    env.response.status_code = 401
+    env.response.content_type = "text/html; charset=utf-8"
+    if left == 0
+      clear_cookie(env, MfaChallengeManager::COOKIE)
+      login_page("Too many invalid verification codes. Please sign in again.")
+    else
+      mfa_page("Invalid or already used verification code. #{left} attempts remaining.")
+    end
+  end
+end
+
 post "/logout" do |env|
+  ip = client_ip(env)
   if cookie = env.request.cookies[SecurityPolicy::COOKIE]?
+    if sid = SESSION_MANAGER.current_id(cookie.value)
+      WS_HUB.disconnect_session(sid)
+    end
     SESSION_MANAGER.destroy(cookie.value)
   end
-  env.response.cookies << HTTP::Cookie.new(SecurityPolicy::COOKIE, "", path: "/", http_only: true, secure: true, extension: "SameSite=Strict", expires: Time.utc(1970, 1, 1))
+  clear_cookie(env, SecurityPolicy::COOKIE)
+  AUTH_AUDIT.record("logout", ip, "operator signed out")
   env.redirect "/login"
+end
+
+# --- Security Center APIs ---
+
+get "/api/security" do |env|
+  env.response.content_type = "application/json"
+  token = env.request.cookies[SecurityPolicy::COOKIE]?.try(&.value)
+  {
+    mfa: {
+      enabled:        Totp.enabled?,
+      configured_via: Totp.enabled? ? "environment (ADMIN_TOTP_SECRET)" : "not configured",
+      replay_guard:   TOTP_VERIFIER.used_any?,
+    },
+    session_policy: {
+      ttl_hours:    24,
+      idle_minutes: 60,
+      cookie:       SecurityPolicy::COOKIE,
+      max_viewers:  SecurityPolicy::MAX_VIEWERS,
+    },
+    active_sessions:  SESSION_MANAGER.list(token),
+    audit_persistent: AUTH_AUDIT.persistent?,
+    audit_events:     AUTH_AUDIT.recent(100),
+  }.to_json
+end
+
+post "/api/sessions/revoke-others" do |env|
+  env.response.content_type = "application/json"
+  token = env.request.cookies[SecurityPolicy::COOKIE]?.try(&.value)
+  current_id = SESSION_MANAGER.current_id(token)
+  revoked = SESSION_MANAGER.revoke_others(token)
+  WS_HUB.disconnect_except(current_id)
+  AUTH_AUDIT.record("sessions_revoked_others", client_ip(env), "revoked=#{revoked}")
+  {revoked: revoked}.to_json
+end
+
+post "/api/sessions/revoke-all" do |env|
+  env.response.content_type = "application/json"
+  revoked = SESSION_MANAGER.revoke_all
+  WS_HUB.disconnect_all
+  clear_cookie(env, SecurityPolicy::COOKIE)
+  AUTH_AUDIT.record("sessions_revoked_all", client_ip(env), "revoked=#{revoked}")
+  {revoked: revoked}.to_json
+end
+
+post "/api/sessions/:id/revoke" do |env|
+  env.response.content_type = "application/json"
+  target_id = env.params.url["id"]
+  unless /\A[0-9a-f]{16}\z/.matches?(target_id)
+    halt env, status_code: 400, response: ({error: "Invalid session identifier"}.to_json)
+  end
+  token = env.request.cookies[SecurityPolicy::COOKIE]?.try(&.value)
+  is_self = SESSION_MANAGER.current_id(token) == target_id
+  unless SESSION_MANAGER.revoke_by_id(target_id)
+    halt env, status_code: 404, response: ({error: "Session not found"}.to_json)
+  end
+  WS_HUB.disconnect_session(target_id)
+  clear_cookie(env, SecurityPolicy::COOKIE) if is_self
+  AUTH_AUDIT.record("session_revoked", client_ip(env), "id=#{target_id} self=#{is_self}")
+  {revoked: true, self: is_self}.to_json
+end
+
+post "/api/security/totp/preview" do |env|
+  env.response.content_type = "application/json"
+  secret = Totp.generate_secret(20)
+  account = ENV["ADMIN_USER"]? || "operator"
+  uri = Totp.otpauth_uri(secret, account)
+  AUTH_AUDIT.record("totp_preview_generated", client_ip(env), "enrollment secret displayed (not activated)")
+  {
+    secret:   secret,
+    uri:      uri,
+    env_line: "ADMIN_TOTP_SECRET=#{secret}",
+  }.to_json
 end
 
 # --- Deep Dive Intelligence APIs ---
@@ -1162,7 +1407,7 @@ def stream_socket(socket : HTTP::WebSocket, env : HTTP::Server::Context)
   }.to_json
 
   begin
-    WS_HUB.add(socket, initial_payload)
+    WS_HUB.add(socket, initial_payload, SESSION_MANAGER.current_id(token))
   rescue
     WS_HUB.remove(socket)
   end
@@ -1193,7 +1438,15 @@ end
 # --- Port Allocation & Startup ---
 
 unless ENV["CRYSTAL_ENV"]? == "test"
+  if ARGV.includes?("--generate-totp")
+    secret = Totp.generate_secret(20)
+    account = ENV["ADMIN_USER"]? || "operator"
+    puts "ADMIN_TOTP_SECRET=#{secret}"
+    puts "otpauth_uri=#{Totp.otpauth_uri(secret, account)}"
+    exit 0
+  end
   SecurityPolicy.validate_configuration!
+  AUTH_AUDIT.record("server_started", "local", "mfa=#{Totp.enabled?} persistent=#{AUTH_AUDIT.persistent?}")
   preseed_buffers
   start_worker_pool(3)
   spawn tail_log(ACCESS_LOG_PATH, false)

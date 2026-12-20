@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+  <title>Verification Code — Crystal Traffic Analyzer</title>
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="theme-color" content="#0c0e14">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/login.css">
+</head>
+<body class="login-page">
+  <div class="login-container">
+    <div class="login-card">
+      <div class="login-brand">
+        <svg class="login-brand-icon" viewBox="0 0 64 64" fill="none">
+          <polygon points="32,6 56,22 46,56 18,56 8,22" fill="#131620" stroke="#7c4dff" stroke-width="3"/>
+          <polygon points="32,14 48,26 40,48 24,48 16,26" fill="rgba(124, 77, 255, 0.4)"/>
+          <polyline points="22,34 30,42 42,24" stroke="#00e676" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <h2>Two-Factor Verification</h2>
+        <p>Enter the 6-digit code from your authenticator app</p>
+      </div>
+
+      <div class="error-msg" id="error-msg" role="alert"></div>
+
+      <form action="/login/mfa" method="POST">
+        <div class="form-group">
+          <label for="totp">6-digit code</label>
+          <input type="text" id="totp" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus placeholder="000000" class="totp-input">
+        </div>
+        <button type="submit" class="btn-login">Verify and Sign In</button>
+      </form>
+
+      <div class="login-footer">
+        <a href="/login" class="login-back-link">Back to sign in</a>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

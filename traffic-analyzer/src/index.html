@@ -192,6 +192,7 @@
       </button>
 
       <button class="tab-btn" data-tab="tab-workspace" id="button-tab-workspace" role="tab" aria-controls="tab-workspace" aria-selected="false" tabindex="-1">Investigate <span class="badge new-badge">NEW</span></button>
+      <button class="tab-btn" data-tab="tab-access" id="button-tab-access" role="tab" aria-controls="tab-access" aria-selected="false" tabindex="-1">Access <span class="tab-badge" id="access-badge">0</span></button>
       <button class="tab-btn" data-tab="tab-errors" id="button-tab-errors" role="tab" aria-controls="tab-errors" aria-selected="false" tabindex="-1">
         <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" fill="none" stroke-width="2">
           <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
@@ -494,6 +495,71 @@
       </div>
     </section>
 
+    <section class="tab-content" id="tab-access" role="tabpanel" aria-labelledby="button-tab-access" tabindex="0">
+      <div class="investigation-header">
+        <div>
+          <p class="eyebrow">ACCESS &amp; ACCOUNT SECURITY</p>
+          <h2>Security center</h2>
+          <p id="session-policy-summary">Loading session policy…</p>
+        </div>
+        <button id="btn-refresh-security" type="button" class="btn btn-secondary">Refresh</button>
+      </div>
+      <div class="access-grid">
+        <article class="card">
+          <div class="card-header">
+            <div><h3>Two-Factor Authentication (TOTP)</h3><p class="card-hint" id="mfa-config-source">Checking MFA configuration…</p></div>
+            <span class="badge badge-4xx" id="mfa-status-badge">Checking…</span>
+          </div>
+          <p class="card-footnote">RFC 6238 6-digit codes with anti-replay protection. MFA is enforced from the root-only environment file so a browser session cannot weaken or disable it.</p>
+          <div class="modal-actions-bar">
+            <button id="btn-generate-totp" type="button" class="btn btn-secondary">Generate setup secret</button>
+          </div>
+          <div id="totp-setup-panel" class="totp-setup-panel" hidden>
+            <div class="totp-field"><span class="modal-sec-title">Manual setup key (Base32)</span><code id="totp-secret-grouped" class="mono-block"></code><button id="btn-copy-totp-secret" type="button" class="btn btn-sm btn-secondary">Copy key</button></div>
+            <div class="totp-field"><span class="modal-sec-title">Environment configuration line</span><code id="totp-env-line" class="mono-block"></code><button id="btn-copy-totp-env" type="button" class="btn btn-sm btn-secondary">Copy line</button></div>
+            <div class="totp-field"><span class="modal-sec-title">Authenticator URI (otpauth)</span><code id="totp-uri" class="mono-block"></code><button id="btn-copy-totp-uri" type="button" class="btn btn-sm btn-secondary">Copy URI</button></div>
+            <form id="totp-verify-form" class="totp-verify-form">
+              <label for="totp-test-code">Test a 6-digit code locally before restarting</label>
+              <div class="totp-verify-row">
+                <input id="totp-test-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required>
+                <button type="submit" class="btn btn-secondary">Verify code</button>
+              </div>
+              <p id="totp-test-result" class="card-hint" role="status"></p>
+            </form>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div><h3>Active operator sessions</h3><p class="card-hint">Opaque session IDs only; raw tokens never leave the server cookie.</p></div>
+            <div class="access-actions">
+              <button id="btn-revoke-others" type="button" class="btn btn-sm btn-secondary">Sign out others</button>
+              <button id="btn-revoke-all" type="button" class="btn btn-sm btn-secondary">Sign out all</button>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="stream-table">
+              <thead><tr><th>Session</th><th>Client IP</th><th>User Agent</th><th>Created</th><th>Last Seen</th><th>Action</th></tr></thead>
+              <tbody id="sessions-tbody"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="card access-card-wide">
+          <div class="card-header">
+            <div><h3>Authentication audit log</h3><p class="card-hint">Latest 100 security events (passwords, tokens and TOTP codes are never logged).</p></div>
+            <span class="badge badge-4xx" id="audit-persistence-badge">Checking…</span>
+          </div>
+          <div class="table-responsive audit-table-wrap">
+            <table class="stream-table">
+              <thead><tr><th>Time</th><th>Event</th><th>Client IP</th><th>Detail</th></tr></thead>
+              <tbody id="audit-tbody"></tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+    </section>
+
     <section class="tab-content" id="tab-incidents" role="tabpanel" aria-labelledby="button-tab-incidents" tabindex="0">
       <div class="investigation-header"><div><p class="eyebrow">CORRELATION & TRIAGE</p><h2>Incident workspace</h2><p id="incident-count" role="status">Waiting for retained requests</p></div><span class="privacy-label">Passive correlation</span></div>
       <p class="scope-note">Signature activity is grouped by source; HTTP 5xx failures by exact endpoint. A gap over five minutes starts a new cluster. Global request filters apply. These clusters are leads for review, not confirmed breaches.</p>
@@ -612,6 +678,7 @@
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="/core.js"></script>
   <script src="/incidents.js"></script>
+  <script src="/access.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

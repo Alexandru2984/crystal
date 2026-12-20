@@ -106,6 +106,20 @@
     .error-msg.visible {
       display: block;
     }
+    .totp-input {
+      text-align: center;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 1.35rem;
+      letter-spacing: 0.35em;
+    }
+    .login-back-link {
+      color: var(--text-secondary);
+      text-decoration: none;
+    }
+    .login-back-link:hover {
+      color: #ffffff;
+      text-decoration: underline;
+    }
     .login-footer {
       text-align: center;
       margin-top: 24px;

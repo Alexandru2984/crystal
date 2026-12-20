@@ -2,6 +2,8 @@
 """Isolated HTTP/WebSocket regression suite, using synthetic logs and credentials."""
 import argparse
 import base64
+import hashlib
+import hmac
 import http.client
 import json
 import os
@@ -30,7 +32,11 @@ def request(port, method, path, body=None, cookie=None, origin=True, extra=None)
     connection = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
     connection.request(method, path, body, headers)
     response = connection.getresponse()
-    result = response.status, dict(response.getheaders()), response.read()
+    raw_headers = response.getheaders()
+    header_map = {}
+    for k, v in raw_headers:
+        header_map[k] = f'{header_map[k]}, {v}' if k in header_map and k.lower() == 'set-cookie' else v
+    result = response.status, header_map, response.read()
     connection.close()
     return result
 
@@ -160,7 +166,110 @@ def checks(port, log_path):
     assert request(port, 'GET', '/api/overview', cookie=old_cookie)[0] == 401
     assert request(port, 'GET', '/api/overview', cookie=new_cookie)[0] == 200
     assert request(port, 'POST', '/logout', cookie=new_cookie)[0] == 302
+    # Security Center API checks: no raw session tokens leaked, origin required for mutations.
+    assert request(port, 'GET', '/api/security')[0] == 401
+    assert request(port, 'POST', '/api/sessions/revoke-others', origin=False)[0] == 403
+    _, ha, _ = request(port, 'POST', '/login', {'username': 'fixture', 'password': 'fixture-password-only'})
+    ca = ha['Set-Cookie'].split(';')[0]
+    _, hb, _ = request(port, 'POST', '/login', {'username': 'fixture', 'password': 'fixture-password-only'})
+    cb = hb['Set-Cookie'].split(';')[0]
+    sec_status, _, sec_body = request(port, 'GET', '/api/security', cookie=ca)
+    assert sec_status == 200
+    sec = json.loads(sec_body)
+    assert sec['audit_persistent'] is True
+    assert len(sec['active_sessions']) >= 2
+    assert ca.split('=')[1] not in sec_body.decode() and cb.split('=')[1] not in sec_body.decode()
+    assert request(port, 'POST', '/api/sessions/revoke-others', cookie=ca, origin=False)[0] == 403
+    rev_status, _, rev_body = request(port, 'POST', '/api/sessions/revoke-others', cookie=ca)
+    assert rev_status == 200 and json.loads(rev_body)['revoked'] >= 1
+    assert request(port, 'GET', '/api/overview', cookie=cb)[0] == 401
+    assert request(port, 'GET', '/api/overview', cookie=ca)[0] == 200
+    prev_status, _, prev_body = request(port, 'POST', '/api/security/totp/preview', cookie=ca)
+    assert prev_status == 200 and json.loads(prev_body)['uri'].startswith('otpauth://totp/')
+    assert request(port, 'POST', '/logout', cookie=ca)[0] == 302
     print('HTTP/WebSocket: authentication, origin, cookies, limits, redaction, live tail and logout revocation passed.', flush=True)
+
+
+def totp_code(secret_b32, timestamp=None):
+    key = base64.b32decode(secret_b32)
+    step = int((time.time() if timestamp is None else timestamp) // 30)
+    digest = hmac.new(key, struct.pack('!Q', step), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0f
+    code = struct.unpack('!I', digest[offset:offset + 4])[0] & 0x7fffffff
+    return f'{code % 1000000:06d}'
+
+
+def check_mfa_flow(binary):
+    secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
+    with tempfile.TemporaryDirectory(prefix='crystal-mfa-') as directory:
+        folder = Path(directory)
+        state_dir = folder / 'state'
+        for name in ['public', 'src']:
+            (folder / name).symlink_to(ROOT / 'traffic-analyzer' / name, target_is_directory=True)
+        (folder / 'access.log').write_text('')
+        (folder / 'error.log').write_text('')
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            port = listener.getsockname()[1]
+        env = {**os.environ, 'PORT': str(port), 'APP_ORIGIN': f'http://127.0.0.1:{port}', 'ACCESS_LOG_PATH': str(folder / 'access.log'), 'ERROR_LOG_PATH': str(folder / 'error.log'), 'STATE_DIR': str(state_dir), 'ADMIN_USER': 'fixture', 'ADMIN_PASS_HASH': FIXTURE_HASH, 'ADMIN_TOTP_SECRET': secret}
+        env.pop('CRYSTAL_ENV', None)
+        with (folder / 'server.log').open('w+') as log:
+            process = subprocess.Popen([str(Path(binary).resolve())], cwd=folder, env=env, stdout=log, stderr=log, start_new_session=True)
+            try:
+                for _ in range(100):
+                    if process.poll() is not None:
+                        raise RuntimeError('MFA test server exited early')
+                    try:
+                        if request(port, 'GET', '/health')[0] == 200:
+                            break
+                    except OSError:
+                        time.sleep(.1)
+                else:
+                    raise RuntimeError('MFA test server did not become ready')
+                assert request(port, 'GET', '/login/mfa')[0] == 302
+                status, headers, _ = request(port, 'POST', '/login', {'username': 'fixture', 'password': 'fixture-password-only'})
+                assert status == 302 and headers.get('Location') == '/login/mfa', (status, headers)
+                mfa_cookie = headers['Set-Cookie'].split(';')[0]
+                assert mfa_cookie.startswith('__Host-crystal-mfa=')
+                # Pending MFA cookie must never authorize operator APIs or sockets.
+                assert request(port, 'GET', '/api/overview', cookie=mfa_cookie)[0] == 401
+                assert request(port, 'GET', '/login/mfa', cookie=mfa_cookie)[0] == 200
+                assert request(port, 'POST', '/login/mfa', {'code': '000000'}, cookie=mfa_cookie, origin=False)[0] == 403
+                code = totp_code(secret)
+                wrong = '999999' if code != '999999' else '111111'
+                assert request(port, 'POST', '/login/mfa', {'code': wrong}, cookie=mfa_cookie)[0] == 401
+                status, headers, _ = request(port, 'POST', '/login/mfa', {'code': code}, cookie=mfa_cookie)
+                assert status == 302 and headers.get('Location') == '/', (status, headers)
+                session_cookie = [v for k, v in headers.items() if k.lower() == 'set-cookie'][0]
+                if '__Host-crystal=' not in session_cookie:
+                    raise AssertionError(f'Missing session cookie: {headers}')
+                import re
+                match = re.search(r'__Host-crystal=[0-9a-f]+', session_cookie)
+                assert match, session_cookie
+                cookie = match.group(0)
+                assert request(port, 'GET', '/api/security', cookie=cookie)[0] == 200
+                # Replaying the exact same accepted TOTP code must fail.
+                _, h_replay, _ = request(port, 'POST', '/login', {'username': 'fixture', 'password': 'fixture-password-only'})
+                mfa_cookie_2 = h_replay['Set-Cookie'].split(';')[0]
+                assert request(port, 'POST', '/login/mfa', {'code': code}, cookie=mfa_cookie_2)[0] == 401
+                audit_path = state_dir / 'auth-audit.jsonl'
+                assert audit_path.exists()
+                audit_text = audit_path.read_text()
+                assert 'mfa_success' in audit_text and 'mfa_failure' in audit_text
+                assert secret not in audit_text and code not in audit_text and 'fixture-password-only' not in audit_text
+                print('MFA/TOTP: challenge flow, replay guard, origin checks and durable audit passed.', flush=True)
+            except BaseException:
+                log.flush()
+                log.seek(0)
+                print(log.read()[-5000:])
+                raise
+            finally:
+                import signal
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
 
 
 def main():
@@ -170,6 +279,7 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='crystal-verify-') as directory:
         folder = Path(directory)
+        state_dir = folder / 'state'
         for name in ['public', 'src']:
             (folder / name).symlink_to(ROOT / 'traffic-analyzer' / name, target_is_directory=True)
         access = folder / 'access.log'
@@ -185,7 +295,7 @@ def main():
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
             port = listener.getsockname()[1]
-        env = {**os.environ, 'PORT': str(port), 'APP_ORIGIN': f'http://127.0.0.1:{port}', 'ACCESS_LOG_PATH': str(access), 'ERROR_LOG_PATH': str(folder / 'error.log'), 'ADMIN_USER': 'fixture', 'ADMIN_PASS_HASH': FIXTURE_HASH}
+        env = {**os.environ, 'PORT': str(port), 'APP_ORIGIN': f'http://127.0.0.1:{port}', 'ACCESS_LOG_PATH': str(access), 'ERROR_LOG_PATH': str(folder / 'error.log'), 'STATE_DIR': str(state_dir), 'ADMIN_USER': 'fixture', 'ADMIN_PASS_HASH': FIXTURE_HASH}
         env.pop('CRYSTAL_ENV', None)
         with (folder / 'server.log').open('w+') as log:
             process = subprocess.Popen([str(Path(args.binary).resolve())], cwd=folder, env=env, stdout=log, stderr=log, start_new_session=True)
@@ -215,6 +325,7 @@ def main():
                     process.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     os.killpg(process.pid, signal.SIGKILL)
+    check_mfa_flow(args.binary)
 
 
 if __name__ == '__main__':

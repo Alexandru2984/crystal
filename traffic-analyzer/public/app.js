@@ -7,6 +7,7 @@
   let socket, retryTimer, replayTimer, attempts = 0, expired = false, audio, lastSound = 0, modalRequest = 0;
   let overviewBusy = false;
   let incidentWorkspace = null;
+  let accessCenter = null;
   const cooldowns = new Map();
   const history = Array(60).fill(0);
   const storage = {
@@ -32,6 +33,7 @@
   function download(content, name, type) { const url = URL.createObjectURL(new Blob([content], {type})); const link = node('a'); link.href = url; link.download = name; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
   function sessionExpired() { if (expired) return; expired = true; clearTimeout(retryTimer); socket?.close(); state.access.length = 0; state.threats.length = 0; state.errors.length = 0; window.location.replace('/login'); }
   async function api(path, text = false) { const response = await fetch(path, {cache: 'no-store', credentials: 'same-origin'}); if (response.status === 401) { sessionExpired(); throw new Error('Session expired'); } if (!response.ok) throw new Error(response.status === 404 ? 'Profile is no longer retained.' : 'Server request failed (' + response.status + ').'); return text ? response.text() : response.json(); }
+  async function post(path) { const response = await fetch(path, {method: 'POST', cache: 'no-store', credentials: 'same-origin'}); if (response.status === 401) { sessionExpired(); throw new Error('Session expired'); } if (!response.ok) { let msg = 'Server request failed (' + response.status + ').'; try { const data = await response.json(); if (data && data.error) msg = data.error; } catch {} throw new Error(msg); } return response.json(); }
   function beep(critical = false) {
     if (!sound || Date.now() - lastSound < 1000) return;
     try { lastSound = Date.now(); audio ||= new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === 'suspended') return; const osc = audio.createOscillator(), gain = audio.createGain(); osc.frequency.value = critical ? 660 : 320; gain.gain.setValueAtTime(0.06, audio.currentTime); gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.2); osc.connect(gain); gain.connect(audio.destination); osc.start(); osc.stop(audio.currentTime + 0.2); } catch { /* Audio is optional. */ }
@@ -154,7 +156,7 @@
     statusChart.data.datasets[0].data = stats.statuses; methodChart.data.datasets[0].data = stats.methods;
     statusChart.update('none'); methodChart.update('none');
   }
-  function activateTab(id, focus = false) { document.querySelector('.app-wrapper').dataset.activeTab = id; document.querySelectorAll('.tab-btn').forEach(button => { const active = button.dataset.tab === id; button.classList.toggle('active', active); button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1; if (active && focus) button.focus(); }); document.querySelectorAll('.tab-content').forEach(panel => panel.classList.toggle('active', panel.id === id)); render(); [trafficChart, statusChart, methodChart].forEach(chart => chart.resize()); }
+  function activateTab(id, focus = false) { document.querySelector('.app-wrapper').dataset.activeTab = id; document.querySelectorAll('.tab-btn').forEach(button => { const active = button.dataset.tab === id; button.classList.toggle('active', active); button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1; if (active && focus) button.focus(); }); document.querySelectorAll('.tab-content').forEach(panel => panel.classList.toggle('active', panel.id === id)); if (id === 'tab-access') accessCenter?.load(); render(); [trafficChart, statusChart, methodChart].forEach(chart => chart.resize()); }
   document.querySelectorAll('.tab-btn').forEach(button => button.addEventListener('click', () => activateTab(button.dataset.tab)));
   $('tabs').addEventListener('keydown', event => { const buttons = [...document.querySelectorAll('.tab-btn')], index = buttons.indexOf(document.activeElement); if (index < 0) return; let next = index; if (event.key === 'ArrowRight') next = (index + 1) % buttons.length; else if (event.key === 'ArrowLeft') next = (index - 1 + buttons.length) % buttons.length; else if (event.key === 'Home') next = 0; else if (event.key === 'End') next = buttons.length - 1; else return; event.preventDefault(); activateTab(buttons[next].dataset.tab, true); });
 
@@ -271,6 +273,7 @@
       syncFilters(); activateTab('tab-stream');
     }
   });
+  accessCenter = window.CrystalAccess.create({api, post, copy, toast, sessionExpired, ipButton});
   const compactLayout = matchMedia('(max-width: 768px)');
   const compactControls = () => { $('view-controls').open = !compactLayout.matches; };
   compactControls(); compactLayout.addEventListener('change', compactControls);
