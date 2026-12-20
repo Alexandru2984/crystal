@@ -18,8 +18,8 @@ function appendLog(requestPath, ip = '192.0.2.1', status = 200) {
     await context.addInitScript(() => { const Native = window.WebSocket; window.WebSocket = class extends Native { constructor(...args) { super(...args); window.__testSocket = this; } }; });
     const page = await context.newPage();
     const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    page.on('pageerror', error => { errors.push(error.message); console.error('PAGEERROR:', error.message); });
+    page.on('console', message => { if (message.type() === 'error') { errors.push(message.text()); console.error('CONSOLE:', message.text()); } });
     await page.goto(base + '/login');
     await page.locator('#username').fill('fixture');
     await page.locator('#password').fill('fixture-password-only');
@@ -178,6 +178,23 @@ function appendLog(requestPath, ip = '192.0.2.1', status = 200) {
     await page.locator('#btn-generate-totp').click();
     await page.waitForFunction(() => !document.querySelector('#totp-setup-panel').hidden);
     assert.ok((await page.locator('#totp-uri').textContent()).startsWith('otpauth://totp/'));
+    // Request detail drawer, command palette, shortcuts overlay and URL hash deep links.
+    await page.locator('[data-tab="tab-stream"]').click();
+    await page.locator('#stream-tbody .row-detail-trigger').first().click();
+    await page.waitForFunction(() => !document.querySelector('#request-modal').hidden);
+    assert.ok((await page.locator('#req-detail-grid').textContent()).includes('Client Intelligence'));
+    await page.keyboard.press('Escape');
+    assert.ok(await page.evaluate(() => location.hash.includes('tab=tab-stream')));
+    await page.keyboard.press('Control+k');
+    await page.waitForFunction(() => !document.querySelector('#cmd-modal').hidden);
+    await page.locator('#cmd-input').fill('analytics');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('#tab-analytics').classList.contains('active'));
+    assert.ok((await page.locator('#top-browsers-list').textContent()).length > 0);
+    await page.locator('#button-tab-analytics').focus();
+    await page.keyboard.press('?');
+    await page.waitForFunction(() => !document.querySelector('#shortcuts-modal').hidden);
+    await page.keyboard.press('Escape');
     await page.locator('#theme-selector').selectOption('matrix');
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'matrix');
     await page.locator('#theme-selector').selectOption('nordic');
@@ -215,6 +232,6 @@ function appendLog(requestPath, ip = '192.0.2.1', status = 200) {
     const saved = await page.evaluate(() => JSON.stringify(localStorage));
     assert.ok(!saved.includes('fixture-secret') && !saved.includes('fixture-password-only'));
     await context.close();
-    console.log('Browser: login, views, filtered export, IP watchlist, alerts, pause, history, replay, reconnect, report, themes, incident triage and evidence exports, and 28 responsive layouts passed.');
+    console.log('Browser: login, views, filtered export, IP watchlist, alerts, pause, history, replay, reconnect, report, themes, incident triage, access center, command palette, request drawer and 32 responsive layouts passed.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

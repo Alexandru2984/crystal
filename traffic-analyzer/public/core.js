@@ -51,8 +51,58 @@
       return haystack.includes(token.replace(/"/g, '').toLowerCase());
     });
   }
+  function parseUserAgent(raw) {
+    const ua = String(raw || '');
+    const low = ua.toLowerCase();
+    if (!ua || ua === '-') return {browser: 'Unknown', os: 'Unknown', device: 'Unknown', kind: 'Unknown'};
+    let browser = 'Other';
+    let os = 'Other';
+    let device = 'Desktop';
+    let kind = 'Browser';
+
+    if (/sqlmap|nikto|nmap|masscan|nuclei|ffuf|gobuster|dirsearch|wfuzz|feroxbuster|wpscan|acunetix|nessus|openvas|arachni|whatweb|zgrab|burpsuite|owasp zap/.test(low)) {
+      kind = 'Scanner'; device = 'Automated';
+      browser = (low.match(/sqlmap|nikto|nmap|masscan|nuclei|ffuf|gobuster|dirsearch|wfuzz|feroxbuster|wpscan|acunetix|nessus|openvas|arachni|whatweb|zgrab|burpsuite|owasp zap/) || ['Scanner'])[0];
+      os = 'Automated';
+      return {browser, os, device, kind};
+    }
+    if (/claudebot|claude-searchbot|gptbot|oai-searchbot|perplexitybot|bytespider|ccbot|anthropic|openai/.test(low)) {
+      kind = 'AI Bot'; device = 'Bot';
+      browser = (low.match(/claude-searchbot|claudebot|oai-searchbot|gptbot|perplexitybot|bytespider|ccbot/) || ['AI Bot'])[0];
+      os = 'Bot';
+      return {browser, os, device, kind};
+    }
+    if (/googlebot|bingbot|yandex|duckduckgo|baiduspider|semrush|ahrefs|slurp|crawler|spider|\bbot\b/.test(low)) {
+      kind = 'Search Bot'; device = 'Bot';
+      browser = (low.match(/googlebot|bingbot|yandex|duckduckgo|baiduspider|semrush|ahrefs|slurp/) || ['Crawler'])[0];
+      os = 'Bot';
+      return {browser, os, device, kind};
+    }
+    if (/curl|wget|python-requests|python|go-http-client|okhttp|node-fetch|libwww|axios|postman|insomnia|httpie/.test(low)) {
+      kind = 'CLI / HTTP Client'; device = 'Automated';
+      browser = (low.match(/curl|wget|python-requests|python|go-http-client|okhttp|node-fetch|axios|postman|insomnia|httpie/) || ['HTTP Client'])[0];
+      os = 'Automated';
+      return {browser, os, device, kind};
+    }
+
+    if (/edg\//.test(low)) browser = 'Edge';
+    else if (/opr\/|opera/.test(low)) browser = 'Opera';
+    else if (/firefox\//.test(low)) browser = 'Firefox';
+    else if (/chrome\/|crios\//.test(low)) browser = 'Chrome';
+    else if (/safari\//.test(low)) browser = 'Safari';
+
+    if (/android/.test(low)) { os = 'Android'; device = /tablet/.test(low) ? 'Tablet' : 'Mobile'; }
+    else if (/iphone|ipod/.test(low)) { os = 'iOS'; device = 'Mobile'; }
+    else if (/ipad/.test(low)) { os = 'iPadOS'; device = 'Tablet'; }
+    else if (/windows/.test(low)) os = 'Windows';
+    else if (/mac os x|macintosh/.test(low)) os = 'macOS';
+    else if (/cros/.test(low)) os = 'ChromeOS';
+    else if (/linux/.test(low)) os = 'Linux';
+
+    return {browser, os, device, kind};
+  }
   function summary(events) {
-    const result = {requests: events.length, errors: 0, bytes: 0, bots: 0, threats: 0, ips: new Map(), endpoints: new Map(), agents: new Map(), referrers: new Map(), tags: new Map(), attackers: new Map(), statuses: [0,0,0,0], methods: [0,0,0,0,0,0]};
+    const result = {requests: events.length, errors: 0, bytes: 0, bots: 0, threats: 0, ips: new Map(), endpoints: new Map(), agents: new Map(), referrers: new Map(), tags: new Map(), attackers: new Map(), browsers: new Map(), oses: new Map(), clientTypes: new Map(), statuses: [0,0,0,0], methods: [0,0,0,0,0,0]};
     const add = (map, key) => map.set(key, (map.get(key) || 0) + 1);
     for (const e of events) {
       result.errors += e.status >= 400 ? 1 : 0;
@@ -70,6 +120,10 @@
       add(result.ips, e.ip);
       add(result.endpoints, (e.path || '/').split('?')[0]);
       add(result.agents, e.user_agent || 'Unknown');
+      const client = parseUserAgent(e.user_agent);
+      add(result.browsers, client.browser);
+      add(result.oses, client.os);
+      add(result.clientTypes, client.kind === 'Browser' ? client.device + ' Browser' : client.kind);
       if (e.referer && e.referer !== '-') add(result.referrers, e.referer);
     }
     return result;
@@ -215,7 +269,7 @@
     ].join('\n');
   }
 
-  const core = {timestamp, matches, summary, endpoints, csvCell, csv, incidents, incidentBundle, incidentMarkdown};
+  const core = {timestamp, matches, parseUserAgent, summary, endpoints, csvCell, csv, incidents, incidentBundle, incidentMarkdown};
   if (typeof module === 'object' && module.exports) module.exports = core;
   else root.CrystalCore = Object.freeze(core);
 })(typeof window === 'object' ? window : globalThis);

@@ -85,6 +85,14 @@
         </div>
 
         <div class="action-buttons">
+          <button id="btn-commands" type="button" class="btn btn-icon btn-secondary" title="Command palette (Ctrl+K)">
+            <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" fill="none" stroke-width="2">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <span>Jump</span>
+          </button>
+
           <button id="btn-pause" class="btn btn-icon btn-secondary" title="Pause / Resume Live Feed (Space)">
             <svg id="icon-pause" viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
               <rect x="6" y="4" width="4" height="16" rx="1"></rect>
@@ -498,6 +506,30 @@
           </div>
           <div class="rank-list" id="top-referrers-list"></div>
         </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Browsers &amp; Clients</h3>
+            <span class="card-hint">Parsed from User-Agent</span>
+          </div>
+          <div class="rank-list" id="top-browsers-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Operating Systems</h3>
+            <span class="card-hint">Parsed from User-Agent</span>
+          </div>
+          <div class="rank-list" id="top-os-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Device &amp; Bot Categories</h3>
+            <span class="card-hint">Client classification</span>
+          </div>
+          <div class="rank-list" id="top-client-types-list"></div>
+        </div>
       </div>
     </section>
 
@@ -523,7 +555,7 @@
           <article class="card"><div class="card-header"><h3>Source health & retention</h3><button id="refresh-health" type="button" class="btn btn-sm btn-secondary">Refresh</button></div><dl class="health-grid"><div><dt>Ingestion</dt><dd id="pipeline-health">Checking…</dd></div><div><dt>Request buffer</dt><dd id="retention-health">Checking…</dd></div><div><dt>IP profile buffer</dt><dd id="profile-health">Checking…</dd></div><div><dt>Process uptime</dt><dd id="uptime-health">Checking…</dd></div></dl><p id="health-updated" class="card-footnote">Checking source health…</p><p class="card-footnote">Memory buffers reset on restart. Historical log records are seeded without live burst alerts. This dashboard observes traffic; it does not block requests.</p></article>
         </div>
         <aside class="investigation-sidebar">
-          <article class="card"><div class="card-header"><h3>Alert inbox <span class="tab-badge" id="alert-count">0</span></h3><button id="ack-all" type="button" class="btn btn-sm btn-secondary">Acknowledge all</button></div><div id="alert-list" class="alert-list"></div></article>
+          <article class="card"><div class="card-header"><h3>Alert inbox <span class="tab-badge" id="alert-count">0</span></h3><div class="access-actions"><button id="btn-desktop-alerts" type="button" class="btn btn-sm btn-secondary" aria-pressed="false">Desktop alerts</button><button id="ack-all" type="button" class="btn btn-sm btn-secondary">Acknowledge all</button></div></div><div id="alert-list" class="alert-list"></div></article>
           <article class="card"><div class="card-header"><h3>Alert rules</h3></div><form id="alert-rules" class="rule-form"><label class="toggle-label"><input id="alert-enabled" type="checkbox" checked> Evaluate new live requests</label><label for="alert-score">Signature score at or above</label><input id="alert-score" type="number" min="60" max="100" value="90" required><label for="alert-errors">Error percentage (at least 10 requests / minute)</label><input id="alert-errors" type="number" min="1" max="100" value="20" required><label for="alert-rps">Requests received per second</label><input id="alert-rps" type="number" min="1" max="10000" value="25" required><button type="submit" class="btn btn-secondary">Save rules</button><p class="card-hint">Runs while this page is open and live. One alert per rule/IP per minute. Preferences stay in this browser.</p></form></article>
           <article class="card"><div class="card-header"><h3>IP watchlist</h3><span class="card-hint">Up to 32 IPs</span></div><div id="watchlist" class="watchlist"></div></article>
         </aside>
@@ -613,8 +645,8 @@
 
     <!-- Footer -->
     <footer class="app-footer">
-      <div>Crystal Traffic v3.1 · Private operations workspace</div>
-      <div>Passive detection · Bounded memory · <kbd>/</kbd> Search · <kbd>Space</kbd> Pause</div>
+      <div>Crystal Traffic v4.0 · Private operations workspace</div>
+      <div>Passive detection · Bounded memory · <button id="btn-shortcuts" type="button" class="footer-link-btn">Shortcuts (?)</button> · <kbd>Ctrl+K</kbd> Jump · <kbd>/</kbd> Search · <kbd>Space</kbd> Pause</div>
     </footer>
   </div>
 
@@ -710,10 +742,62 @@
     </div>
   </div>
 
+  <div class="modal-backdrop" id="request-modal" aria-hidden="true" hidden>
+    <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="req-detail-title">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span class="modal-ip-title" id="req-detail-title">GET 200</span>
+          <span class="badge" id="req-detail-badge">Browser</span>
+        </div>
+        <button id="req-close" class="btn-close-modal" aria-label="Close request details" type="button">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-actions-bar">
+          <button id="req-copy-json" type="button" class="btn btn-sm btn-secondary">Copy JSON</button>
+          <button id="req-inspect-ip" type="button" class="btn btn-sm btn-secondary">Inspect IP</button>
+          <button id="req-filter-ip" type="button" class="btn btn-sm btn-secondary">Filter same IP</button>
+          <button id="req-filter-endpoint" type="button" class="btn btn-sm btn-secondary">Filter endpoint</button>
+          <button id="req-filter-status" type="button" class="btn btn-sm btn-secondary">Filter status</button>
+        </div>
+        <dl class="detail-grid" id="req-detail-grid"></dl>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="cmd-modal" aria-hidden="true" hidden>
+    <div class="modal-card cmd-card" role="dialog" aria-modal="true" aria-label="Command palette">
+      <div class="cmd-input-row">
+        <input id="cmd-input" type="search" placeholder="Jump to a tab, theme, trend range, IP or action…" autocomplete="off" spellcheck="false" aria-label="Command search">
+        <button id="cmd-close" class="btn-close-modal" aria-label="Close command palette" type="button">&times;</button>
+      </div>
+      <div id="cmd-list" class="cmd-list" role="listbox" aria-label="Commands"></div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="shortcuts-modal" aria-hidden="true" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">
+      <div class="modal-header">
+        <div class="modal-title"><span id="shortcuts-title">Keyboard shortcuts</span></div>
+        <button id="shortcuts-close" class="btn-close-modal" aria-label="Close shortcuts" type="button">&times;</button>
+      </div>
+      <div class="modal-body">
+        <dl class="shortcuts-list">
+          <div><dt><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd></dt><dd>Open command palette</dd></div>
+          <div><dt><kbd>/</kbd></dt><dd>Focus request filter input</dd></div>
+          <div><dt><kbd>Space</kbd></dt><dd>Pause or resume live feed</dd></div>
+          <div><dt><kbd>1</kbd> – <kbd>8</kbd></dt><dd>Switch workspace tabs</dd></div>
+          <div><dt><kbd>?</kbd></dt><dd>Show this keyboard shortcuts overlay</dd></div>
+          <div><dt><kbd>Esc</kbd></dt><dd>Close active dialog</dd></div>
+        </dl>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="/core.js"></script>
   <script src="/incidents.js"></script>
   <script src="/access.js"></script>
+  <script src="/ux.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

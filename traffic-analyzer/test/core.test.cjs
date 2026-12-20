@@ -107,3 +107,12 @@ test('filters and sort order apply before the card cap so lower-ranked incidents
   assert.equal(reviewed.matched, 1);
   assert.equal(reviewed.items[0].subject, '/service-2');
 });
+test('classifies browsers, OSes, devices, bots and scanners from user agents', () => {
+  assert.deepEqual(C.parseUserAgent('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36'), {browser: 'Chrome', os: 'Android', device: 'Mobile', kind: 'Browser'});
+  assert.deepEqual(C.parseUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'), {browser: 'Safari', os: 'iOS', device: 'Mobile', kind: 'Browser'});
+  assert.equal(C.parseUserAgent('Mozilla/5.0 compatible; Claude-SearchBot/1.0').kind, 'AI Bot');
+  assert.equal(C.parseUserAgent('Googlebot/2.1 (+http://www.google.com/bot.html)').kind, 'Search Bot');
+  assert.equal(C.parseUserAgent('nuclei/3.2.0').kind, 'Scanner');
+  assert.equal(C.parseUserAgent('curl/8.5.0').kind, 'CLI / HTTP Client');
+  assert.equal(C.parseUserAgent('-').kind, 'Unknown');
+});

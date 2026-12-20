@@ -6,8 +6,11 @@
   const state = {access: [], threats: [], errors: [], pending: [], paused: false, replay: false, snapshot: [], cursor: 0, dropped: false, defcon: 5, dirty: true, rps: 0, bytes: 0, peak: 0, filters: {query: '', chip: '', score: 0, minutes: 0}, alerts: []};
   let socket, retryTimer, replayTimer, attempts = 0, expired = false, audio, lastSound = 0, modalRequest = 0;
   let overviewBusy = false;
+  const baseTitle = document.title;
+  const tabOrder = ['tab-charts', 'tab-stream', 'tab-security', 'tab-incidents', 'tab-analytics', 'tab-workspace', 'tab-access', 'tab-errors'];
   let incidentWorkspace = null;
   let accessCenter = null;
+  let ux = null;
   let ruleCatalog = [];
   let trendRange = 'retained';
   let trendBusy = false;
@@ -19,6 +22,7 @@
   };
   let theme = storage.get('theme_v3', 'nordic');
   let sound = storage.get('sound_v3', false) === true;
+  let desktopAlerts = storage.get('desktop_alerts', false) === true;
   let views = storage.get('views', []);
   views = Array.isArray(views) ? views.filter(v => v && typeof v.name === 'string' && v.filters && typeof v.filters === 'object').slice(0, 12) : [];
   let watchlist = storage.get('watchlist', []);
@@ -215,7 +219,22 @@
   function cell(tr, value, className) { const td = node('td', undefined, className); td.append(value instanceof Node ? value : document.createTextNode(String(value ?? '—'))); tr.append(td); return td; }
   function timeLabel(value) { const date = C.timestamp(value); return date ? new Date(date).toLocaleTimeString([], {hour12: false}) : value || '—'; }
   function badge(text, className) { return node('span', text, 'badge ' + className); }
-  function requestRow(event) { const row = node('tr'); cell(row, timeLabel(event.time), 'time-cell'); cell(row, badge(event.method, 'badge-' + (['GET','POST','PUT','DELETE','HEAD'].includes(event.method) ? event.method.toLowerCase() : 'other'))); cell(row, badge(event.status, 'badge-' + Math.floor(event.status / 100) + 'xx')); const path = cell(row, event.path, 'path-cell'); path.title = event.path; cell(row, ipButton(event.ip)); cell(row, bytes(event.bytes)); cell(row, badge(event.threat_score ? event.threat_tag : event.is_bot ? 'BOT' : 'USER', event.threat_score ? 'badge-threat-flag' : event.is_bot ? 'badge-bot' : 'badge-user')); return row; }
+  function requestRow(event) {
+    const row = node('tr', undefined, 'stream-row-clickable');
+    cell(row, timeLabel(event.time), 'time-cell');
+    cell(row, badge(event.method, 'badge-' + (['GET','POST','PUT','DELETE','HEAD'].includes(event.method) ? event.method.toLowerCase() : 'other')));
+    cell(row, badge(event.status, 'badge-' + Math.floor(event.status / 100) + 'xx'));
+    const pathBtn = node('button', event.path, 'endpoint-button row-detail-trigger');
+    pathBtn.type = 'button';
+    pathBtn.title = 'Inspect request details: ' + event.path;
+    pathBtn.addEventListener('click', () => ux?.openRequestDetail(event));
+    cell(row, pathBtn, 'path-cell');
+    cell(row, ipButton(event.ip));
+    cell(row, bytes(event.bytes));
+    cell(row, badge(event.threat_score ? event.threat_tag : event.is_bot ? 'BOT' : 'USER', event.threat_score ? 'badge-threat-flag' : event.is_bot ? 'badge-bot' : 'badge-user'));
+    row.addEventListener('click', ev => { if (!ev.target.closest('button, a')) ux?.openRequestDetail(event); });
+    return row;
+  }
   function emptyTable(target, columns, message) { const row = node('tr'); const td = cell(row, message, 'empty-state'); td.colSpan = columns; target.append(row); }
   function renderStream(events) { const tbody = $('stream-tbody'); tbody.replaceChildren(); const list = events || visibleEvents(); list.slice(0, 200).forEach(event => tbody.append(requestRow(event))); if (!list.length) emptyTable(tbody, 7, state.access.length ? 'No requests match this view. Clear a filter to widen your search.' : 'Waiting for log events. Check source health in Investigate.'); set('stream-count', Math.min(200, list.length) + ' of ' + list.length); if ($('chk-autoscroll').checked) tbody.parentElement.parentElement.scrollTop = 0; }
   function rank(map, id, isIp = false) { const target = $(id); target.replaceChildren(); const entries = [...map.entries()].sort((a,b) => b[1] - a[1]).slice(0, 10); if (!entries.length) { target.append(node('p', 'No matching telemetry yet.', 'empty-state')); return; } entries.forEach(([key, count]) => { const item = node('div', undefined, 'rank-item'); const line = node('div', undefined, 'rank-row'); const label = isIp ? ipButton(key) : node('span', key, 'rank-key'); label.title = key; line.append(label, node('span', count.toLocaleString(), 'rank-val')); const track = node('div', undefined, 'rank-bar-bg'), fill = node('div', undefined, 'rank-bar-fill'); fill.style.width = Math.round(count / entries[0][1] * 100) + '%'; track.append(fill); item.append(line, track); target.append(item); }); }
@@ -257,7 +276,7 @@
     if (active === 'tab-stream' && !state.replay) renderStream(state.paused && state.snapshot.length ? state.snapshot.slice(state.cursor).filter(e => C.matches(e, state.filters)) : undefined);
     if (active === 'tab-security') renderSecurity();
     if (active === 'tab-errors') renderErrors();
-    if (active === 'tab-analytics') { const stats = C.summary(visibleEvents()); rank(stats.ips, 'top-ips-list', true); rank(stats.endpoints, 'top-endpoints-list'); rank(stats.agents, 'top-ua-list'); rank(stats.referrers, 'top-referrers-list'); }
+    if (active === 'tab-analytics') { const stats = C.summary(visibleEvents()); rank(stats.ips, 'top-ips-list', true); rank(stats.endpoints, 'top-endpoints-list'); rank(stats.agents, 'top-ua-list'); rank(stats.referrers, 'top-referrers-list'); rank(stats.browsers, 'top-browsers-list'); rank(stats.oses, 'top-os-list'); rank(stats.clientTypes, 'top-client-types-list'); }
     if (active === 'tab-workspace') renderWorkspace();
     incidentWorkspace?.render(active === 'tab-incidents');
     set('buf-size', state.access.length); set('error-badge', state.errors.length); set('threat-tab-badge', state.threats.length); set('matched-count', visibleEvents().length + ' / ' + state.access.length + ' requests match');
@@ -269,15 +288,38 @@
     statusChart.update('none'); methodChart.update('none');
     if (trendRange === 'retained') renderRetainedTimeline();
   }
-  function activateTab(id, focus = false) { document.querySelector('.app-wrapper').dataset.activeTab = id; document.querySelectorAll('.tab-btn').forEach(button => { const active = button.dataset.tab === id; button.classList.toggle('active', active); button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1; if (active && focus) button.focus(); }); document.querySelectorAll('.tab-content').forEach(panel => panel.classList.toggle('active', panel.id === id)); if (id === 'tab-access') accessCenter?.load(); if (id === 'tab-security') loadRulesCatalog(); if (id === 'tab-charts' && trendRange !== 'retained') loadTrends(trendRange); render(); [trafficChart, statusChart, methodChart, trendsChart].forEach(chart => chart.resize()); }
+  function syncHash() {
+    const active = document.querySelector('.tab-content.active')?.id || 'tab-charts';
+    const params = new URLSearchParams();
+    params.set('tab', active);
+    if (state.filters.query) params.set('q', state.filters.query);
+    if (state.filters.chip) params.set('chip', state.filters.chip);
+    if (state.filters.score) params.set('score', String(state.filters.score));
+    if (state.filters.minutes) params.set('min', String(state.filters.minutes));
+    const next = '#' + params.toString();
+    if (location.hash !== next) window.history.replaceState(null, '', next);
+  }
+  function applyHash() {
+    const params = new URLSearchParams(location.hash.replace(/^#/, ''));
+    const tab = params.get('tab');
+    state.filters = {
+      query: (params.get('q') || '').slice(0, 512),
+      chip: ['','threat','error','bot','POST','200'].includes(params.get('chip') || '') ? (params.get('chip') || '') : '',
+      score: [0, 60, 75, 90].includes(Number(params.get('score'))) ? Number(params.get('score')) : 0,
+      minutes: [0, 5, 15, 60].includes(Number(params.get('min'))) ? Number(params.get('min')) : 0
+    };
+    syncFilters(false);
+    return tabOrder.includes(tab) ? tab : 'tab-charts';
+  }
+  function activateTab(id, focus = false) { document.querySelector('.app-wrapper').dataset.activeTab = id; document.querySelectorAll('.tab-btn').forEach(button => { const active = button.dataset.tab === id; button.classList.toggle('active', active); button.setAttribute('aria-selected', String(active)); button.tabIndex = active ? 0 : -1; if (active && focus) button.focus(); }); document.querySelectorAll('.tab-content').forEach(panel => panel.classList.toggle('active', panel.id === id)); if (id === 'tab-access') accessCenter?.load(); if (id === 'tab-security') loadRulesCatalog(); if (id === 'tab-charts' && trendRange !== 'retained') loadTrends(trendRange); render(); [trafficChart, statusChart, methodChart, trendsChart].forEach(chart => chart.resize()); syncHash(); }
   document.querySelectorAll('.tab-btn').forEach(button => button.addEventListener('click', () => activateTab(button.dataset.tab)));
   $('tabs').addEventListener('keydown', event => { const buttons = [...document.querySelectorAll('.tab-btn')], index = buttons.indexOf(document.activeElement); if (index < 0) return; let next = index; if (event.key === 'ArrowRight') next = (index + 1) % buttons.length; else if (event.key === 'ArrowLeft') next = (index - 1 + buttons.length) % buttons.length; else if (event.key === 'Home') next = 0; else if (event.key === 'End') next = buttons.length - 1; else return; event.preventDefault(); activateTab(buttons[next].dataset.tab, true); });
 
-  function syncFilters() { $('filter-input').value = state.filters.query; $('filter-score').value = state.filters.score; $('filter-time').value = state.filters.minutes; $('filter-clear').hidden = !state.filters.query; document.querySelectorAll('.chip').forEach(chip => { const active = chip.dataset.filter === state.filters.chip; chip.classList.toggle('active', active); chip.setAttribute('aria-pressed', String(active)); }); state.dirty = true; render(); }
-  $('filter-input').addEventListener('input', event => { state.filters.query = event.target.value.slice(0, 512); $('filter-clear').hidden = !state.filters.query; state.dirty = true; });
+  function syncFilters(updateHash = true) { $('filter-input').value = state.filters.query; $('filter-score').value = state.filters.score; $('filter-time').value = state.filters.minutes; $('filter-clear').hidden = !state.filters.query; document.querySelectorAll('.chip').forEach(chip => { const active = chip.dataset.filter === state.filters.chip; chip.classList.toggle('active', active); chip.setAttribute('aria-pressed', String(active)); }); state.dirty = true; render(); if (updateHash) syncHash(); }
+  $('filter-input').addEventListener('input', event => { state.filters.query = event.target.value.slice(0, 512); $('filter-clear').hidden = !state.filters.query; state.dirty = true; syncHash(); });
   $('filter-clear').addEventListener('click', () => { state.filters.query = ''; syncFilters(); $('filter-input').focus(); });
-  $('filter-score').addEventListener('change', event => { state.filters.score = Number(event.target.value); state.dirty = true; });
-  $('filter-time').addEventListener('change', event => { state.filters.minutes = Number(event.target.value); state.dirty = true; });
+  $('filter-score').addEventListener('change', event => { state.filters.score = Number(event.target.value); state.dirty = true; syncHash(); });
+  $('filter-time').addEventListener('change', event => { state.filters.minutes = Number(event.target.value); state.dirty = true; syncHash(); });
   document.querySelectorAll('.chip').forEach(chip => chip.addEventListener('click', () => { state.filters.chip = chip.dataset.filter; syncFilters(); }));
   $('reset-filters').addEventListener('click', () => { state.filters = {query: '', chip: '', score: 0, minutes: 0}; syncFilters(); });
   function renderViews() { const select = $('saved-views'); select.replaceChildren(node('option', 'Saved views')); select.firstChild.value = ''; views.forEach((view, index) => { const option = node('option', view.name); option.value = index; select.append(option); }); }
@@ -337,6 +379,7 @@
   $('btn-download-report').addEventListener('click', () => download($('report-content-text').textContent, 'crystal-incident-' + Date.now() + '.md', 'text/markdown'));
   document.addEventListener('keydown', event => {
     const modal = [...document.querySelectorAll('.modal-backdrop')].find(el => !el.hidden);
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); if (modal) closeModal(modal.id); ux?.openPalette(); return; }
     if (event.key === 'Escape' && modal) { closeModal(modal.id); return; }
     if (event.key === 'Tab' && modal) {
       const focusable = focusableElements(modal);
@@ -345,18 +388,32 @@
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
       return;
     }
-    if (modal || /INPUT|TEXTAREA|SELECT|BUTTON|A|SUMMARY/.test(document.activeElement.tagName) || document.activeElement.isContentEditable) return;
+    if (modal || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable) return;
+    if (event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); ux?.openShortcuts(); return; }
+    if (/BUTTON|A|SUMMARY/.test(document.activeElement.tagName)) return;
     if (event.ctrlKey || event.altKey || event.metaKey) return;
     if (event.code === 'Space') { event.preventDefault(); pause(); }
     if (event.key === '/') { event.preventDefault(); $('view-controls').open = true; $('filter-input').focus(); }
+    if (/^[1-8]$/.test(event.key)) { const targetTab = tabOrder[Number(event.key) - 1]; if (targetTab) { event.preventDefault(); activateTab(targetTab, true); } }
   });
 
   function watchButton() { const watching = watchlist.includes(currentIp); set('watch-ip', watching ? 'Remove from watchlist' : 'Watch this IP'); $('watch-ip').setAttribute('aria-pressed', String(watching)); }
   $('watch-ip').addEventListener('click', () => { if (watchlist.includes(currentIp)) watchlist = watchlist.filter(ip => ip !== currentIp); else if (watchlist.length < 32) watchlist.push(currentIp); else return toast('Watchlist is limited to 32 IPs.'); storage.set('watchlist', watchlist); watchButton(); renderWatchlist(); });
   function renderWatchlist() { const target = $('watchlist'); target.replaceChildren(); watchlist.forEach(ip => { const item = node('div', undefined, 'watch-item'); const remove = node('button', 'Remove', 'btn btn-sm btn-secondary'); remove.type = 'button'; remove.setAttribute('aria-label', 'Remove ' + ip + ' from watchlist'); remove.addEventListener('click', () => { watchlist = watchlist.filter(value => value !== ip); storage.set('watchlist', watchlist); renderWatchlist(); }); item.append(ipButton(ip), remove); target.append(item); }); if (!watchlist.length) target.append(node('p', 'Inspect an IP and choose “Watch this IP” to follow new activity.', 'empty-state')); }
   renderWatchlist();
-  function addAlert(key, title, detail, ip) { if (Date.now() - (cooldowns.get(key) || 0) < 60000) return; cooldowns.set(key, Date.now()); if (cooldowns.size > 40) cooldowns.delete(cooldowns.keys().next().value); state.alerts.unshift({title, detail, ip, time: new Date().toLocaleTimeString(), acknowledged: false}); state.alerts.length = Math.min(20, state.alerts.length); renderAlerts(); beep(true); }
-  function renderAlerts() { const target = $('alert-list'); target.replaceChildren(); set('alert-count', state.alerts.filter(alert => !alert.acknowledged).length); state.alerts.forEach(alert => { const item = node('article', undefined, 'alert-item' + (alert.acknowledged ? ' acknowledged' : '')); const header = node('div', undefined, 'alert-heading'); header.append(node('strong', alert.title), node('time', alert.time)); item.append(header, node('p', alert.detail)); if (alert.ip) item.append(ipButton(alert.ip)); const ack = node('button', alert.acknowledged ? 'Acknowledged' : 'Acknowledge', 'btn btn-sm btn-secondary'); ack.disabled = alert.acknowledged; ack.addEventListener('click', () => { alert.acknowledged = true; renderAlerts(); }); item.append(ack); target.append(item); }); if (!state.alerts.length) target.append(node('p', 'No alerts this visit. Rules evaluate new traffic while this page is open.', 'empty-state')); }
+  function desktopAlertsUI() { const btn = $('btn-desktop-alerts'); if (!btn) return; const supported = 'Notification' in window; btn.disabled = !supported; const active = supported && desktopAlerts && Notification.permission === 'granted'; btn.textContent = active ? 'Desktop alerts on' : 'Desktop alerts'; btn.setAttribute('aria-pressed', String(active)); }
+  desktopAlertsUI();
+  $('btn-desktop-alerts')?.addEventListener('click', async () => {
+    if (!('Notification' in window)) return toast('Desktop notifications are not supported in this browser.');
+    if (desktopAlerts && Notification.permission === 'granted') { desktopAlerts = false; storage.set('desktop_alerts', false); desktopAlertsUI(); return toast('Desktop alerts disabled.'); }
+    const permission = await Notification.requestPermission();
+    desktopAlerts = permission === 'granted';
+    storage.set('desktop_alerts', desktopAlerts);
+    desktopAlertsUI();
+    toast(desktopAlerts ? 'Desktop alerts enabled for background tab notifications.' : 'Notification permission was denied.');
+  });
+  function addAlert(key, title, detail, ip) { if (Date.now() - (cooldowns.get(key) || 0) < 60000) return; cooldowns.set(key, Date.now()); if (cooldowns.size > 40) cooldowns.delete(cooldowns.keys().next().value); state.alerts.unshift({title, detail, ip, time: new Date().toLocaleTimeString(), acknowledged: false}); state.alerts.length = Math.min(20, state.alerts.length); renderAlerts(); beep(true); if (desktopAlerts && document.hidden && 'Notification' in window && Notification.permission === 'granted') { try { new Notification('Crystal Traffic: ' + title, {body: detail}); } catch { /* Optional. */ } } }
+  function renderAlerts() { const target = $('alert-list'); target.replaceChildren(); const unread = state.alerts.filter(alert => !alert.acknowledged).length; set('alert-count', unread); document.title = unread ? '(' + unread + ') ' + baseTitle : baseTitle; state.alerts.forEach(alert => { const item = node('article', undefined, 'alert-item' + (alert.acknowledged ? ' acknowledged' : '')); const header = node('div', undefined, 'alert-heading'); header.append(node('strong', alert.title), node('time', alert.time)); item.append(header, node('p', alert.detail)); if (alert.ip) item.append(ipButton(alert.ip)); const ack = node('button', alert.acknowledged ? 'Acknowledged' : 'Acknowledge', 'btn btn-sm btn-secondary'); ack.disabled = alert.acknowledged; ack.addEventListener('click', () => { alert.acknowledged = true; renderAlerts(); }); item.append(ack); target.append(item); }); if (!state.alerts.length) target.append(node('p', 'No alerts this visit. Rules evaluate new traffic while this page is open.', 'empty-state')); }
   renderAlerts();
   $('alert-enabled').checked = rules.enabled; $('alert-score').value = rules.score; $('alert-errors').value = rules.errors; $('alert-rps').value = rules.rps;
   $('alert-rules').addEventListener('submit', event => { event.preventDefault(); rules = {enabled: $('alert-enabled').checked, score: Number($('alert-score').value), errors: Number($('alert-errors').value), rps: Number($('alert-rps').value)}; storage.set('rules', rules); toast('Alert rules saved in this browser.'); });
@@ -388,8 +445,37 @@
     }
   });
   accessCenter = window.CrystalAccess.create({api, post, copy, toast, sessionExpired, ipButton});
+  ux = window.CrystalUX.create({
+    openDialog: showModal, closeDialog: closeModal, copy, inspectIp, formatBytes: bytes,
+    applyFilter: q => { state.filters.query = q; syncFilters(); activateTab('tab-stream'); },
+    getActions: () => [
+      {group: 'Navigate', label: 'Overview & Trends', keywords: 'charts home 1', run: () => activateTab('tab-charts')},
+      {group: 'Navigate', label: 'Requests Stream', keywords: 'logs live 2', run: () => activateTab('tab-stream')},
+      {group: 'Navigate', label: 'Radar & Detection Rules', keywords: 'threats defcon 3', run: () => activateTab('tab-security')},
+      {group: 'Navigate', label: 'Incidents & Triage', keywords: 'clusters 4', run: () => activateTab('tab-incidents')},
+      {group: 'Navigate', label: 'Analytics & Client Intelligence', keywords: 'browser os bot 5', run: () => activateTab('tab-analytics')},
+      {group: 'Navigate', label: 'Investigate & Watchlist', keywords: 'alerts health 6', run: () => activateTab('tab-workspace')},
+      {group: 'Navigate', label: 'Access & Security Center', keywords: 'mfa totp sessions audit 7', run: () => activateTab('tab-access')},
+      {group: 'Navigate', label: 'Server Errors', keywords: 'nginx 500 8', run: () => activateTab('tab-errors')},
+      {group: 'Trends', label: 'Show 1-hour trend', run: () => { activateTab('tab-charts'); loadTrends('1h'); }},
+      {group: 'Trends', label: 'Show 24-hour trend', run: () => { activateTab('tab-charts'); loadTrends('24h'); }},
+      {group: 'Trends', label: 'Show 7-day trend', run: () => { activateTab('tab-charts'); loadTrends('7d'); }},
+      {group: 'Trends', label: 'Show 30-day trend', run: () => { activateTab('tab-charts'); loadTrends('30d'); }},
+      {group: 'Filters', label: 'Show threats only', run: () => { state.filters.chip = 'threat'; syncFilters(); activateTab('tab-stream'); }},
+      {group: 'Filters', label: 'Show 5xx server errors', run: () => { state.filters.query = 'status:5xx'; syncFilters(); activateTab('tab-stream'); }},
+      {group: 'Filters', label: 'Reset all filters', run: () => { state.filters = {query: '', chip: '', score: 0, minutes: 0}; syncFilters(); }},
+      {group: 'Actions', label: state.paused ? 'Resume live stream' : 'Pause live stream', run: pause},
+      {group: 'Actions', label: 'Generate incident report', run: () => $('btn-report').click()},
+      {group: 'Actions', label: 'Keyboard shortcuts', keywords: 'help', run: () => ux.openShortcuts()},
+      {group: 'Theme', label: 'Theme: Nordic Midnight', run: () => applyTheme('nordic')},
+      {group: 'Theme', label: 'Theme: Cyberpunk Neon', run: () => applyTheme('cyberpunk')},
+      {group: 'Theme', label: 'Theme: Matrix Terminal', run: () => applyTheme('matrix')}
+    ]
+  });
+  window.addEventListener('hashchange', () => { activateTab(applyHash()); });
   const compactLayout = matchMedia('(max-width: 768px)');
   const compactControls = () => { $('view-controls').open = !compactLayout.matches; };
   compactControls(); compactLayout.addEventListener('change', compactControls);
-  syncFilters(); activateTab('tab-charts'); renderMetrics(); connect();
+  const initialTab = applyHash();
+  activateTab(initialTab); renderMetrics(); connect();
 })();
